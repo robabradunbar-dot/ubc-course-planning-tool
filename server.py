@@ -12,6 +12,7 @@ import re
 import ssl
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import Lock
 
 COURSE_SEARCH = "https://courses.students.ubc.ca/course-search"
 API = "https://courses.students.ubc.ca/jsonapi/node/section"
@@ -67,7 +68,9 @@ TERMS = {
 DELIVERY_MODES = {"all": "All delivery modes", "in-person": "In person", "online": "Online", "hybrid": "Hybrid"}
 SEARCH_PAGE_SIZE = 9
 SCHEDULE_FILE = Path(__file__).with_name("ubcschedule.json")
+SCHEDULE_BACKUP_FILE = Path(__file__).with_name("ubcschedulebackup.json")
 MAX_SCHEDULE_FILE_BYTES = 1_000_000
+SCHEDULE_FILE_LOCK = Lock()
 SEARCH_CANDIDATE_CACHE = OrderedDict()
 DAY_ALIASES = {
     "m": "Mon", "mon": "Mon", "monday": "Mon",
@@ -116,25 +119,72 @@ def text(value):
     # Keep adjacent table cells and tags from collapsing into one token.
     return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", unescape(value))).strip()
 
-def load_local_schedule():
-    """Read the locally stored planner export without contacting any external service."""
-    if not SCHEDULE_FILE.exists():
-        SCHEDULE_FILE.write_text("{}\n", encoding="utf-8")
+def read_local_schedule_file(path, label):
+    """Read one bounded planner snapshot and reject malformed data."""
     try:
-        schedule = json.loads(SCHEDULE_FILE.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as error:
-        raise ValueError("ubcschedule.json is not valid JSON.") from error
+        if path.stat().st_size > MAX_SCHEDULE_FILE_BYTES:
+            raise ValueError(f"{label} is larger than 1 MB.")
+        schedule = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError(f"{label} is not valid JSON.") from error
     if not isinstance(schedule, dict):
-        raise ValueError("ubcschedule.json must contain a JSON object.")
+        raise ValueError(f"{label} must contain a JSON object.")
     return schedule
 
+def write_local_schedule_file(path, schedule):
+    """Atomically write one planner snapshot without exposing partial JSON."""
+    temporary_file = path.with_name(f".{path.name}.tmp")
+    temporary_file.write_text(json.dumps(schedule, indent=2) + "\n", encoding="utf-8")
+    temporary_file.replace(path)
+
+def load_local_schedule_with_source():
+    """Load the primary snapshot, falling back to the local recovery copy."""
+    if SCHEDULE_FILE.exists():
+        try:
+            schedule = read_local_schedule_file(SCHEDULE_FILE, "ubcschedule.json")
+            if not SCHEDULE_BACKUP_FILE.exists():
+                write_local_schedule_file(SCHEDULE_BACKUP_FILE, schedule)
+            return schedule, "primary"
+        except ValueError:
+            pass
+    if SCHEDULE_BACKUP_FILE.exists():
+        try:
+            return read_local_schedule_file(SCHEDULE_BACKUP_FILE, "ubcschedulebackup.json"), "backup"
+        except ValueError:
+            pass
+    if not SCHEDULE_FILE.exists() and not SCHEDULE_BACKUP_FILE.exists():
+        try:
+            write_local_schedule_file(SCHEDULE_FILE, {})
+            write_local_schedule_file(SCHEDULE_BACKUP_FILE, {})
+        except OSError:
+            pass
+    return {}, "new"
+
+def load_local_schedule():
+    """Read the locally stored planner export without contacting any external service."""
+    return load_local_schedule_with_source()[0]
+
 def save_local_schedule(schedule):
-    """Atomically replace the local schedule export after the browser validates it."""
+    """Back up the last good snapshot, then atomically replace the primary file."""
     if not isinstance(schedule, dict):
         raise ValueError("Schedule data must be a JSON object.")
-    temporary_file = SCHEDULE_FILE.with_suffix(".tmp")
-    temporary_file.write_text(json.dumps(schedule, indent=2) + "\n", encoding="utf-8")
-    temporary_file.replace(SCHEDULE_FILE)
+    with SCHEDULE_FILE_LOCK:
+        try:
+            previous_schedule = read_local_schedule_file(SCHEDULE_FILE, "ubcschedule.json")
+        except ValueError:
+            previous_schedule = None
+        if previous_schedule is not None:
+            write_local_schedule_file(SCHEDULE_BACKUP_FILE, previous_schedule)
+        elif not SCHEDULE_BACKUP_FILE.exists():
+            write_local_schedule_file(SCHEDULE_BACKUP_FILE, schedule)
+        write_local_schedule_file(SCHEDULE_FILE, schedule)
+
+def restore_local_schedule_backup():
+    """Replace the primary schedule with the last known-good disk backup."""
+    with SCHEDULE_FILE_LOCK:
+        backup = read_local_schedule_file(SCHEDULE_BACKUP_FILE, "ubcschedulebackup.json")
+        write_local_schedule_file(SCHEDULE_FILE, backup)
+        return backup
 
 def normalize_days(values):
     """Convert Course Search day labels to the calendar's Mon–Fri values."""
@@ -740,8 +790,9 @@ class Handler(SimpleHTTPRequestHandler):
         parsed = urlparse(self.path)
         if parsed.path == "/api/schedule":
             try:
-                body = json.dumps(load_local_schedule()).encode()
-                self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Cache-Control", "no-store"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+                schedule, source = load_local_schedule_with_source()
+                body = json.dumps(schedule).encode()
+                self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Cache-Control", "no-store"); self.send_header("X-UBC-Schedule-Source", source); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
             except ValueError as error:
                 self.send_error(500, str(error))
             return
@@ -864,6 +915,16 @@ class Handler(SimpleHTTPRequestHandler):
             body = b'{"saved":true}'
             self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Cache-Control", "no-store"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
         except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as error:
+            self.send_error(400, str(error))
+
+    def do_POST(self):
+        if urlparse(self.path).path != "/api/schedule/restore-backup":
+            self.send_error(404, "Unknown local storage endpoint.")
+            return
+        try:
+            body = json.dumps(restore_local_schedule_backup()).encode()
+            self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Cache-Control", "no-store"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+        except ValueError as error:
             self.send_error(400, str(error))
 
 if __name__ == "__main__":

@@ -136,7 +136,7 @@ function loadPlannerStore() {
   return defaultPlannerStore();
 }
 let plannerStore = loadPlannerStore();
-const calendar = document.querySelector("#calendar"), details = document.querySelector("#details"), unscheduled = document.querySelector("#unscheduled"), calendarYear = document.querySelector("#calendar-year"), calendarTerm = document.querySelector("#calendar-term"), termLabel = document.querySelector("#term-label"), schedulePlanSelect = document.querySelector("#schedule-plan"), newSchedulePlanButton = document.querySelector("#new-schedule-plan"), duplicateSchedulePlanButton = document.querySelector("#duplicate-schedule-plan"), removeSchedulePlanButton = document.querySelector("#remove-schedule-plan"), addScheduleScenarioButton = document.querySelector("#add-schedule-scenario"), scheduleComparison = document.querySelector("#schedule-comparison"), calendarStorageStatus = document.querySelector("#calendar-storage-status"), completedCoursesPanel = document.querySelector("#completed-courses"), plannedCoursesPanel = document.querySelector("#planned-courses"), transferCreditsPanel = document.querySelector("#transfer-credits"), transferCreditForm = document.querySelector("#transfer-credit-form"), degreeAuditPanel = document.querySelector("#degree-audit"), registrationReadinessPanel = document.querySelector("#registration-readiness"), refreshRegistrationReadinessButton = document.querySelector("#refresh-registration-readiness"), refreshDegreeAuditButton = document.querySelector("#refresh-degree-audit"), clearPlannerButton = document.querySelector("#clear-planner"), clearPlannerDialog = document.querySelector("#clear-planner-dialog"), cancelClearPlannerButton = document.querySelector("#cancel-clear-planner"), confirmClearPlannerButton = document.querySelector("#confirm-clear-planner"), removeTakenDialog = document.querySelector("#remove-taken-dialog"), removeTakenDescription = document.querySelector("#remove-taken-description"), cancelRemoveTakenButton = document.querySelector("#cancel-remove-taken"), confirmRemoveTakenButton = document.querySelector("#confirm-remove-taken"), exportPlannerButton = document.querySelector("#export-planner"), importPlannerButton = document.querySelector("#import-planner"), importPlannerFile = document.querySelector("#import-planner-file");
+const calendar = document.querySelector("#calendar"), details = document.querySelector("#details"), unscheduled = document.querySelector("#unscheduled"), calendarYear = document.querySelector("#calendar-year"), calendarTerm = document.querySelector("#calendar-term"), termLabel = document.querySelector("#term-label"), schedulePlanSelect = document.querySelector("#schedule-plan"), newSchedulePlanButton = document.querySelector("#new-schedule-plan"), duplicateSchedulePlanButton = document.querySelector("#duplicate-schedule-plan"), removeSchedulePlanButton = document.querySelector("#remove-schedule-plan"), addScheduleScenarioButton = document.querySelector("#add-schedule-scenario"), scheduleComparison = document.querySelector("#schedule-comparison"), calendarStorageStatus = document.querySelector("#calendar-storage-status"), completedCoursesPanel = document.querySelector("#completed-courses"), plannedCoursesPanel = document.querySelector("#planned-courses"), transferCreditsPanel = document.querySelector("#transfer-credits"), transferCreditForm = document.querySelector("#transfer-credit-form"), degreeAuditPanel = document.querySelector("#degree-audit"), registrationReadinessPanel = document.querySelector("#registration-readiness"), refreshRegistrationReadinessButton = document.querySelector("#refresh-registration-readiness"), refreshDegreeAuditButton = document.querySelector("#refresh-degree-audit"), clearPlannerButton = document.querySelector("#clear-planner"), clearPlannerDialog = document.querySelector("#clear-planner-dialog"), cancelClearPlannerButton = document.querySelector("#cancel-clear-planner"), confirmClearPlannerButton = document.querySelector("#confirm-clear-planner"), removeTakenDialog = document.querySelector("#remove-taken-dialog"), removeTakenDescription = document.querySelector("#remove-taken-description"), cancelRemoveTakenButton = document.querySelector("#cancel-remove-taken"), confirmRemoveTakenButton = document.querySelector("#confirm-remove-taken"), exportPlannerButton = document.querySelector("#export-planner"), importPlannerButton = document.querySelector("#import-planner"), restorePlannerBackupButton = document.querySelector("#restore-planner-backup"), importPlannerFile = document.querySelector("#import-planner-file");
 function arrangeSidebarColumns() {
   const sidebar = document.querySelector(".sidebar"), selectedCard = details.closest(".detail-card"), scenarioCard = scheduleComparison.closest(".detail-card"), calendarCard = plannedCoursesPanel.closest(".detail-card"), transferCard = transferCreditsPanel.closest(".detail-card"), completedCard = completedCoursesPanel.closest(".detail-card"), degreeCard = degreeAuditPanel.closest(".detail-card"), readinessCard = registrationReadinessPanel.closest(".detail-card"), sourceCard = sidebar?.querySelector(".source-card");
   if (!sidebar || !selectedCard || !scenarioCard || !calendarCard || !transferCard || !completedCard || !degreeCard || !readinessCard || !sourceCard) return;
@@ -172,6 +172,22 @@ function exportPlannerData() {
   download.remove();
   URL.revokeObjectURL(url);
   if (calendarStorageStatus) calendarStorageStatus.textContent = "Planner data exported as JSON.";
+}
+async function restorePlannerBackup() {
+  if (!window.confirm("Restore ubcschedulebackup.json? This replaces the currently loaded planner with the most recent saved backup.")) return;
+  restorePlannerBackupButton.disabled = true;
+  if (calendarStorageStatus) calendarStorageStatus.textContent = "Restoring ubcschedulebackup.json…";
+  try {
+    const response = await fetch("/api/schedule/restore-backup", { method: "POST" });
+    if (!response.ok) throw new Error(await response.text());
+    plannerStore = validatePlannerStore(await response.json());
+    const snapshot = JSON.stringify(plannerStore);
+    localStorage.setItem(PLANNER_RECOVERY_STORAGE_KEY, snapshot);
+    localStorage.setItem(PLANNER_STORAGE_KEY, snapshot);
+    renderPlannerStore();
+    if (calendarStorageStatus) calendarStorageStatus.textContent = "Restored ubcschedulebackup.json.";
+  } catch (error) { if (calendarStorageStatus) calendarStorageStatus.textContent = error.message || "Could not restore ubcschedulebackup.json."; }
+  finally { restorePlannerBackupButton.disabled = false; }
 }
 function importablePlannerStore(value) {
   if (!value || typeof value !== "object") return false;
@@ -1048,7 +1064,7 @@ async function hydratePlannerFromDisk() {
     if (!response.ok) throw new Error("Could not load the local schedule file.");
     plannerStore = validatePlannerStore(await response.json());
     renderPlannerStore();
-    if (calendarStorageStatus) calendarStorageStatus.textContent = "Loaded ubcschedule.json.";
+    if (calendarStorageStatus) calendarStorageStatus.textContent = response.headers.get("X-UBC-Schedule-Source") === "backup" ? "Loaded ubcschedulebackup.json because ubcschedule.json could not be read." : "Loaded ubcschedule.json.";
   }
   catch {
     renderPlannerStore();
@@ -1075,4 +1091,5 @@ transferCreditForm.addEventListener("submit", event => {
 });
 exportPlannerButton.addEventListener("click", exportPlannerData);
 importPlannerButton.addEventListener("click", () => importPlannerFile.click());
+restorePlannerBackupButton.addEventListener("click", restorePlannerBackup);
 importPlannerFile.addEventListener("change", () => importPlannerData(importPlannerFile.files[0]));

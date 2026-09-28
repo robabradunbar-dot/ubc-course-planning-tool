@@ -2,7 +2,10 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+import json
 import random
+import tempfile
+import server
 
 from server import PROGRAMS, SEARCH_PAGE_SIZE, all_program_requirement_codes, broad_search_courses, build_search_params, calendar_course_codes, calendar_course_registration_details, calendar_elective_credit_requirements, calendar_faculties, calendar_programs, calendar_requirement_codes, calendar_total_degree_credit_requirements, campus_faculties, catalog_courses, close_match_groups, course_subjects, degree_audit_rules, filter_courses_by_scope, matching_delivery_sections, normalize_days, program_courses, resolve_subject, search_candidates, search_courses, terms_to_search
 
@@ -188,6 +191,33 @@ class CourseSearchParameterTests(unittest.TestCase):
         self.assertIn("def save_local_schedule(schedule):", server)
         self.assertIn('parsed.path == "/api/schedule"', server)
         self.assertIn("def do_PUT(self):", server)
+
+    def test_schedule_backup_preserves_the_previous_snapshot_and_recovers_from_a_bad_primary_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            primary = Path(directory) / "ubcschedule.json"
+            backup = Path(directory) / "ubcschedulebackup.json"
+            previous, incoming = {"saved": "previous"}, {"saved": "incoming"}
+            primary.write_text(json.dumps(previous), encoding="utf-8")
+            with patch.object(server, "SCHEDULE_FILE", primary), patch.object(server, "SCHEDULE_BACKUP_FILE", backup):
+                server.save_local_schedule(incoming)
+                self.assertEqual(previous, json.loads(backup.read_text(encoding="utf-8")))
+                primary.write_text("{not valid json", encoding="utf-8")
+                recovered, source = server.load_local_schedule_with_source()
+                self.assertEqual(previous, recovered)
+                self.assertEqual("backup", source)
+                self.assertEqual(previous, server.restore_local_schedule_backup())
+                self.assertEqual(previous, json.loads(primary.read_text(encoding="utf-8")))
+
+    def test_schedule_backup_button_and_server_restore_endpoint_are_present(self):
+        page = Path(__file__).with_name("index.html").read_text()
+        app = Path(__file__).with_name("app.js").read_text()
+        server_source = Path(__file__).with_name("server.py").read_text()
+        self.assertIn('id="restore-planner-backup"', page)
+        self.assertIn("function restorePlannerBackup()", app)
+        self.assertIn('fetch("/api/schedule/restore-backup", { method: "POST" })', app)
+        self.assertIn("SCHEDULE_BACKUP_FILE = Path(__file__).with_name(\"ubcschedulebackup.json\")", server_source)
+        self.assertIn("def restore_local_schedule_backup():", server_source)
+        self.assertIn('path != "/api/schedule/restore-backup"', server_source)
 
     def test_planner_safeguards_version_and_bound_imports_with_confirmed_transfer_equivalencies(self):
         page = Path(__file__).with_name("index.html").read_text()
