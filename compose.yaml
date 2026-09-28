@@ -1,0 +1,16 @@
+services:
+  course-planner:
+    build:
+      context: .
+    ports:
+      - "127.0.0.1:${HOST_PORT:-8000}:8000"
+    environment:
+      PLANNER_DATA_DIR: /data
+      PLANNER_HOST: 0.0.0.0
+      PLANNER_PORT: 8000
+    volumes:
+      - "${PLANNER_DATA_DIR:-./planner-data}:/data"
+    read_only: true
+    tmpfs:
+      - /tmp
+    restart: unless-stopped

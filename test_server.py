@@ -4,6 +4,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 import json
 import random
+import shutil
+import subprocess
 import tempfile
 import server
 
@@ -186,7 +188,7 @@ class CourseSearchParameterTests(unittest.TestCase):
         self.assertIn('method: "PUT"', persist)
         self.assertIn("Saving to ubcschedule.json…", persist)
         self.assertLess(persist.index("localStorage.setItem(PLANNER_RECOVERY_STORAGE_KEY, snapshot);"), persist.index("localStorage.setItem(PLANNER_STORAGE_KEY, snapshot);"))
-        self.assertIn('SCHEDULE_FILE = Path(__file__).with_name("ubcschedule.json")', server)
+        self.assertIn('SCHEDULE_FILE = PLANNER_DATA_DIR / "ubcschedule.json"', server)
         self.assertIn("def load_local_schedule():", server)
         self.assertIn("def save_local_schedule(schedule):", server)
         self.assertIn('parsed.path == "/api/schedule"', server)
@@ -208,6 +210,20 @@ class CourseSearchParameterTests(unittest.TestCase):
                 self.assertEqual(previous, server.restore_local_schedule_backup())
                 self.assertEqual(previous, json.loads(primary.read_text(encoding="utf-8")))
 
+    def test_external_schedule_directory_is_created_and_both_unusable_snapshots_start_a_new_planner(self):
+        with tempfile.TemporaryDirectory() as directory:
+            data_dir = Path(directory) / "mounted-data"
+            primary, backup = data_dir / "ubcschedule.json", data_dir / "ubcschedulebackup.json"
+            with patch.object(server, "SCHEDULE_FILE", primary), patch.object(server, "SCHEDULE_BACKUP_FILE", backup):
+                server.save_local_schedule({"stored": "in-mounted-data"})
+                self.assertTrue(primary.exists())
+                self.assertTrue(backup.exists())
+                primary.write_text("{bad", encoding="utf-8")
+                backup.write_text("[not an object]", encoding="utf-8")
+                schedule, source = server.load_local_schedule_with_source()
+                self.assertEqual({}, schedule)
+                self.assertEqual("new", source)
+
     def test_schedule_backup_button_and_server_restore_endpoint_are_present(self):
         page = Path(__file__).with_name("index.html").read_text()
         app = Path(__file__).with_name("app.js").read_text()
@@ -215,9 +231,45 @@ class CourseSearchParameterTests(unittest.TestCase):
         self.assertIn('id="restore-planner-backup"', page)
         self.assertIn("function restorePlannerBackup()", app)
         self.assertIn('fetch("/api/schedule/restore-backup", { method: "POST" })', app)
-        self.assertIn("SCHEDULE_BACKUP_FILE = Path(__file__).with_name(\"ubcschedulebackup.json\")", server_source)
+        self.assertIn('SCHEDULE_BACKUP_FILE = PLANNER_DATA_DIR / "ubcschedulebackup.json"', server_source)
         self.assertIn("def restore_local_schedule_backup():", server_source)
         self.assertIn('path != "/api/schedule/restore-backup"', server_source)
+
+    def test_container_configuration_uses_an_external_data_volume_for_schedule_json(self):
+        server_source = Path(__file__).with_name("server.py").read_text()
+        dockerfile = Path(__file__).with_name("Dockerfile").read_text()
+        compose = Path(__file__).with_name("compose.yaml").read_text()
+        ignored = Path(__file__).with_name(".dockerignore").read_text()
+        self.assertIn('PLANNER_DATA_DIR = Path(os.environ.get("PLANNER_DATA_DIR") or Path(__file__).parent)', server_source)
+        self.assertIn('SCHEDULE_FILE = PLANNER_DATA_DIR / "ubcschedule.json"', server_source)
+        self.assertIn("FROM python:3.12-alpine", dockerfile)
+        self.assertIn('VOLUME ["/data"]', dockerfile)
+        self.assertIn('PLANNER_HOST=0.0.0.0', dockerfile)
+        self.assertIn('"${PLANNER_DATA_DIR:-./planner-data}:/data"', compose)
+        self.assertIn('"127.0.0.1:${HOST_PORT:-8000}:8000"', compose)
+        self.assertIn("ubcschedule.json", ignored)
+        self.assertIn("ubcschedulebackup.json", ignored)
+
+    def test_docker_compose_configuration_renders_the_local_only_data_volume_when_available(self):
+        docker = shutil.which("docker")
+        if not docker:
+            self.skipTest("Docker CLI is not installed.")
+        completed = subprocess.run([docker, "compose", "config"], cwd=Path(__file__).parent, text=True, capture_output=True, timeout=30)
+        if completed.returncode:
+            self.skipTest(f"Docker Compose is unavailable: {completed.stderr.strip()}")
+        self.assertIn("target: /data", completed.stdout)
+        self.assertIn("host_ip: 127.0.0.1", completed.stdout)
+        self.assertIn("read_only: true", completed.stdout)
+        self.assertIn("- /tmp", completed.stdout)
+
+    def test_docker_runtime_contains_only_application_assets_and_never_bundles_schedule_json(self):
+        dockerfile = Path(__file__).with_name("Dockerfile").read_text()
+        ignored = Path(__file__).with_name(".dockerignore").read_text()
+        self.assertIn("COPY server.py app.js index.html styles.css ./", dockerfile)
+        self.assertNotIn("COPY .", dockerfile)
+        self.assertIn("HEALTHCHECK", dockerfile)
+        self.assertIn("ubcschedule.json", ignored)
+        self.assertIn("ubcschedulebackup.json", ignored)
 
     def test_planner_safeguards_version_and_bound_imports_with_confirmed_transfer_equivalencies(self):
         page = Path(__file__).with_name("index.html").read_text()

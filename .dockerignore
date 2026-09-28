@@ -1,0 +1,9 @@
+.git
+__pycache__/
+*.py[cod]
+Prompt.text
+README.md
+test_server.py
+ubc-course-planner-*.json
+ubcschedule.json
+ubcschedulebackup.json

@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from collections import Counter, OrderedDict
 from functools import lru_cache
 import json
+import os
 import re
 import ssl
 from datetime import datetime, timezone
@@ -67,8 +68,9 @@ TERMS = {
 }
 DELIVERY_MODES = {"all": "All delivery modes", "in-person": "In person", "online": "Online", "hybrid": "Hybrid"}
 SEARCH_PAGE_SIZE = 9
-SCHEDULE_FILE = Path(__file__).with_name("ubcschedule.json")
-SCHEDULE_BACKUP_FILE = Path(__file__).with_name("ubcschedulebackup.json")
+PLANNER_DATA_DIR = Path(os.environ.get("PLANNER_DATA_DIR") or Path(__file__).parent)
+SCHEDULE_FILE = PLANNER_DATA_DIR / "ubcschedule.json"
+SCHEDULE_BACKUP_FILE = PLANNER_DATA_DIR / "ubcschedulebackup.json"
 MAX_SCHEDULE_FILE_BYTES = 1_000_000
 SCHEDULE_FILE_LOCK = Lock()
 SEARCH_CANDIDATE_CACHE = OrderedDict()
@@ -133,6 +135,7 @@ def read_local_schedule_file(path, label):
 
 def write_local_schedule_file(path, schedule):
     """Atomically write one planner snapshot without exposing partial JSON."""
+    path.parent.mkdir(parents=True, exist_ok=True)
     temporary_file = path.with_name(f".{path.name}.tmp")
     temporary_file.write_text(json.dumps(schedule, indent=2) + "\n", encoding="utf-8")
     temporary_file.replace(path)
@@ -928,5 +931,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_error(400, str(error))
 
 if __name__ == "__main__":
-    print("Serving UBC Course Planning Tool at http://127.0.0.1:8000")
-    LocalThreadingHTTPServer(("127.0.0.1", 8000), Handler).serve_forever()
+    host = os.environ.get("PLANNER_HOST", "127.0.0.1")
+    port = int(os.environ.get("PLANNER_PORT", "8000"))
+    PLANNER_DATA_DIR.mkdir(parents=True, exist_ok=True)
+    print(f"Serving UBC Course Planning Tool at http://{host}:{port}")
+    LocalThreadingHTTPServer((host, port), Handler).serve_forever()

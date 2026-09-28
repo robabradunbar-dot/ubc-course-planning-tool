@@ -10,6 +10,22 @@ python3 server.py
 
 Then open [http://127.0.0.1:8000](http://127.0.0.1:8000). The course finder performs read-only requests to UBC's public Course Search through the local server; no credentials are stored. UBC Workday is linked as the official authenticated source, but cannot be fetched by the site without a user-authenticated integration.
 
+## Docker
+
+The included Alpine-based container contains only the Python standard-library server and static application files. Planner data is deliberately excluded from the image and stored in an external mounted directory instead.
+
+```bash
+docker compose up --build
+```
+
+By default Docker mounts `./planner-data` on the host at `/data` in the container. It contains `ubcschedule.json` and `ubcschedulebackup.json`, so rebuilding or replacing the container does not remove planner data. To choose another host location or port:
+
+```bash
+PLANNER_DATA_DIR=/absolute/path/to/ubc-planner-data HOST_PORT=8080 docker compose up --build
+```
+
+The Compose service only publishes the application to `127.0.0.1`; open `http://127.0.0.1:8000` (or the selected `HOST_PORT`) locally.
+
 Subject names and shorthand are resolved from Course Search's current official subject directory and cached for the server session. For example, `comp sci 110` resolves to Computer Science without maintaining a local alias list. When a shorthand is genuinely ambiguous, the app retains the broader result set and displays the matching official subjects rather than silently selecting one.
 
 The source panel links the official [Vancouver Faculties & Schools directory](https://www.ubc.ca/our-campuses/vancouver/directories/faculties-schools.html) and [Okanagan Faculties & Schools directory](https://ok.ubc.ca/academics/faculties-and-schools/). Their campus scope is paired with the corresponding official Academic Calendar program list to populate the campus-specific selectors.
