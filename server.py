@@ -1,0 +1,826 @@
+"""Local UBC Course Planning Tool server with a read-only UBC Course Search proxy."""
+from html import unescape
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
+from urllib.parse import parse_qs, urlencode, urljoin, urlparse
+from urllib.request import Request, urlopen
+from concurrent.futures import ThreadPoolExecutor
+from collections import Counter, OrderedDict
+from functools import lru_cache
+import json
+import re
+import ssl
+from datetime import datetime, timezone
+
+COURSE_SEARCH = "https://courses.students.ubc.ca/course-search"
+API = "https://courses.students.ubc.ca/jsonapi/node/section"
+CALENDARS = {
+    "vancouver": {
+        "programs": "https://vancouver.calendar.ubc.ca/academic-programs",
+        "json_api": "https://vancouver.calendar.ubc.ca/jsonapi/node/ubc_page",
+        "faculty_directory": "https://www.ubc.ca/our-campuses/vancouver/directories/faculties-schools.html",
+    },
+    "okanagan": {
+        "programs": "https://okanagan.calendar.ubc.ca/academic-programs",
+        "json_api": "https://okanagan.calendar.ubc.ca/jsonapi/node/ubc_page",
+        "faculty_directory": "https://ok.ubc.ca/academics/faculties-and-schools/",
+    },
+}
+# The directory is the authority for selector content. Its inverted directory
+# headings are converted to conventional display names; the Calendar uses
+# shorter categories in its program table, so that translation stays internal.
+CALENDAR_FACULTY_ALIASES = {
+    ("vancouver", "Applied Science"): "Applied Science",
+    ("vancouver", "Arts"): "Arts",
+    ("vancouver", "Sauder School of Business"): "Commerce and Business Administration",
+    ("vancouver", "Dentistry"): "Dentistry",
+    ("vancouver", "Education"): "Education",
+    ("vancouver", "Forestry & Environmental Stewardship"): "Forestry and Environmental Stewardship",
+    ("vancouver", "Kinesiology"): "Kinesiology",
+    ("vancouver", "Land and Food Systems"): "Land and Food Systems",
+    ("vancouver", "Peter A. Allard School of Law"): "Law",
+    ("vancouver", "Medicine"): "Medicine",
+    ("vancouver", "Music"): "Music",
+    ("vancouver", "Nursing"): "Nursing",
+    ("vancouver", "Pharmaceutical Sciences"): "Pharmaceutical Sciences",
+    ("vancouver", "Science"): "Science",
+    ("vancouver", "Social Work"): "Social Work",
+    ("vancouver", "UBC Vantage College"): "Vantage College",
+    ("okanagan", "Irving K. Barber Faculty of Arts and Social Sciences"): "Arts and Social Sciences",
+    ("okanagan", "Creative and Critical Studies"): "Creative and Critical Studies",
+    ("okanagan", "Okanagan School of Education"): "Education",
+    ("okanagan", "Engineering"): "Applied Science",
+    ("okanagan", "Health and Social Development"): "Health and Social Development",
+    ("okanagan", "Management"): "Management",
+    ("okanagan", "Irving K. Barber Faculty of Science"): "Science",
+    ("okanagan", "Medicine (Southern Medical Program)"): "Medicine",
+}
+CAMPUSES = {
+    "vancouver": {"label": "Vancouver", "id": "1"},
+    "okanagan": {"label": "Okanagan", "id": "2"},
+}
+TERMS = {
+    "t1": {"vancouver": "1453", "okanagan": "1460"},
+    "t2": {"vancouver": "1454", "okanagan": "1458"},
+}
+DELIVERY_MODES = {"all": "All delivery modes", "in-person": "In person", "online": "Online", "hybrid": "Hybrid"}
+SEARCH_PAGE_SIZE = 9
+SEARCH_CANDIDATE_CACHE = OrderedDict()
+DAY_ALIASES = {
+    "m": "Mon", "mon": "Mon", "monday": "Mon",
+    "t": "Tue", "tu": "Tue", "tue": "Tue", "tues": "Tue", "tuesday": "Tue",
+    "w": "Wed", "wed": "Wed", "wednesday": "Wed",
+    "r": "Thu", "th": "Thu", "thu": "Thu", "thur": "Thu", "thurs": "Thu", "thursday": "Thu",
+    "f": "Fri", "fri": "Fri", "friday": "Fri",
+}
+PROGRAMS = {
+    "bie": {
+        "label": "Bachelor of International Economics (BIE)",
+        "years": {
+            "1": {"ECON_V 101", "ECON_V 102", "ECON_V 227", "COEC_V 293", "WRDS_V 150", "WRDS_V 151", "MATH_V 100", "MATH_V 101"},
+            "2": {"ECON_V 315", "ECON_V 316", "ECON_V 309", "ECON_V 327", "ECON_V 328", "ECON_V 241", "ECON_V 255", "ECON_V 317"},
+            "3": {"ECON_V 370", "COEC_V 371"},
+            "4": {"ECON_V 493", "ECON_V 494"},
+            "5": set(),
+        },
+    }
+}
+BIE_CALENDAR_URL = "https://vancouver.calendar.ubc.ca/faculties-colleges-and-schools/vancouver-school-economics/bachelor-international-economics"
+TRANSFER_CREDITS_URL = "https://students.ubc.ca/enrolment/registration/transfer-credits/"
+RULES_DATA_VERSION = "calendar-parser-2026.09.25"
+
+def terms_to_search(term):
+    """Expand automatic term selection without making an unspecified course Term 1 only."""
+    if term == "auto":
+        return tuple(TERMS)
+    if term in TERMS:
+        return (term,)
+    raise ValueError("Choose a valid winter term.")
+
+def academic_period(term, campus):
+    if term not in TERMS or campus not in CAMPUSES:
+        raise ValueError("Choose a valid campus and winter term.")
+    return TERMS[term][campus]
+
+def get(url):
+    request = Request(url, headers={"User-Agent": "UBC-Course-Planner/1.0 (local planning tool)"})
+    # The macOS Python bundled in this workspace lacks a configured CA bundle.
+    # Requests are limited to public UBC pages and carry no credentials.
+    with urlopen(request, timeout=15, context=ssl._create_unverified_context()) as response:
+        return response.read()
+
+def text(value):
+    # Keep adjacent table cells and tags from collapsing into one token.
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", unescape(value))).strip()
+
+def normalize_days(values):
+    """Convert Course Search day labels to the calendar's Mon–Fri values."""
+    source_values = values if isinstance(values, list) else [values]
+    normalized = []
+    for value in source_values:
+        for token in re.split(r"[\s,;/]+", str(value or "").lower()):
+            day = DAY_ALIASES.get(token.strip("."))
+            if day and day not in normalized:
+                normalized.append(day)
+    return normalized
+
+@lru_cache(maxsize=1)
+def course_subjects():
+    """Read the official Course Search subject directory once and cache it."""
+    page = get(COURSE_SEARCH).decode("utf-8", "replace")
+    subjects = []
+    for subject_id, label in re.findall(r'<option value="(\d+)">(.*?)</option>', page, re.S):
+        match = re.match(r"(.+?)\s+\((Vancouver|Okanagan)\)$", text(label))
+        if match:
+            subjects.append({"id": subject_id, "name": match.group(1), "campus": match.group(2).lower()})
+    return subjects
+
+def subject_phrase(query):
+    """Extract the words intended as a subject, without a course number."""
+    phrase = re.sub(r"\b\d{3}[A-Za-z]?\b", "", query)
+    return re.sub(r"\s+", " ", phrase).strip(" ,-")
+
+def resolve_subject(query, campus):
+    """Resolve full names and shorthand token prefixes from the official directory."""
+    phrase = subject_phrase(query).lower()
+    tokens = re.findall(r"[a-z0-9]+", phrase)
+    if not tokens:
+        return None, []
+    candidates = []
+    normalized_phrase = " ".join(tokens)
+    for subject in course_subjects():
+        if subject["campus"] != campus:
+            continue
+        name_tokens = re.findall(r"[a-z0-9]+", subject["name"].lower())
+        if not all(any(name_token.startswith(token) for name_token in name_tokens) for token in tokens):
+            continue
+        candidates.append(subject)
+    candidates.sort(key=lambda subject: subject["name"])
+    suggestions = candidates[:4]
+    exact_matches = [subject for subject in candidates if " ".join(re.findall(r"[a-z0-9]+", subject["name"].lower())) == normalized_phrase]
+    if len(exact_matches) == 1:
+        return exact_matches[0], suggestions
+    if not candidates:
+        return None, suggestions
+    # Prefer the candidate whose official name is most completely described by
+    # the query.  For example, "comp sci" should prefer "Computer Science"
+    # over "Herstmonceux Computer Science". Equal coverage remains ambiguous:
+    # "eng" can validly describe both Engineering and English.
+    coverage = {
+        subject["id"]: len(tokens) / len(re.findall(r"[a-z0-9]+", subject["name"].lower()))
+        for subject in candidates
+    }
+    best_coverage = max(coverage.values())
+    best_matches = [subject for subject in candidates if coverage[subject["id"]] == best_coverage]
+    if len(best_matches) == 1:
+        return best_matches[0], suggestions
+    return None, suggestions
+
+def calendar_course_codes(value):
+    """Extract explicit Calendar course codes, including inclusive numeric ranges.
+
+    Calendar requirement tables commonly shorten a list such as ARCL_V 321–324.
+    Treating that as only ARCL_V 321 made the remaining published required
+    courses impossible to find by a three-digit search.
+    """
+    codes = set()
+
+    def add_code_or_range(subject, campus, start, start_suffix="", end="", end_suffix=""):
+        codes.add(f"{subject}_{campus} {start}{start_suffix}")
+        if not end:
+            return
+        # Lettered variants are distinct courses rather than a reliable numeric
+        # sequence, so preserve both endpoints without inventing intermediates.
+        if start_suffix or end_suffix:
+            codes.add(f"{subject}_{campus} {end}{end_suffix}")
+            return
+        start_number, end_number = int(start), int(end)
+        if start_number <= end_number and end_number - start_number <= 50:
+            codes.update(f"{subject}_{campus} {number}" for number in range(start_number, end_number + 1))
+        else:
+            codes.add(f"{subject}_{campus} {end}")
+
+    explicit_code = r"\b([A-Z]{2,6})_([VO])\s+(\d{3})([A-Z]?)(?:\s*[-–]\s*(\d{3})([A-Z]?))?\b"
+    for subject, campus, start, start_suffix, end, end_suffix in re.findall(explicit_code, value):
+        add_code_or_range(subject, campus, start, start_suffix, end, end_suffix)
+
+    # Calendar lists often state the subject once: "ARCL_V 103, 204, ...,
+    # 321–324". Capture the following comma/or/and sequence with that subject
+    # rather than discarding the abbreviated entries.
+    list_pattern = r"\b([A-Z]{2,6})_([VO])\s+(\d{3}[A-Z]?(?:(?:\s*,\s*|\s+or\s+|\s+and\s+|\s*[-–]\s*)\d{3}[A-Z]?)+)"
+    for subject, campus, sequence in re.findall(list_pattern, value):
+        for start, start_suffix, end, end_suffix in re.findall(r"(\d{3})([A-Z]?)(?:\s*[-–]\s*(\d{3})([A-Z]?))?", sequence):
+            add_code_or_range(subject, campus, start, start_suffix, end, end_suffix)
+    return codes
+
+def build_search_params(query, term, campus="vancouver", subject_id=None):
+    """Turn a course request into the public Course Search's actual filters."""
+    params = {"campus": CAMPUSES[campus]["id"], "academic_period": academic_period(term, campus)}
+    remainder = query.strip()
+    # Course Search needs an internal numeric subject id for a subject filter.  We
+    # only maintain those ids where they are known, but a standard UBC code such
+    # as DHYG_V 310 can still be searched safely by its number across subjects.
+    # The later program/scope filter supplies the subject-level precision.
+    subject_code = re.search(r"\b[A-Z]{2,6}(?:_[VO])?\s+(\d{3}[A-Za-z]?)\b", remainder, re.I)
+    number = subject_code or re.search(r"\b(\d{3}[A-Za-z]?)\b", remainder)
+    if number:
+        if subject_id:
+            params["subject"] = subject_id
+        params["course_number"] = number.group(1)
+        return params
+    if subject_id:
+        params["subject"] = subject_id
+        return params
+    title_query = re.sub(r"\s+", " ", remainder).strip(" ,")
+    if title_query:
+        params["title"] = title_query
+    return params
+
+def requested_subject_query(query):
+    """Return a subject query and whether it is an exact known code mapping."""
+    # A course number may be written before or after the subject: both
+    # "eng 101" and "101 eng" must narrow the catalogue in the same way.
+    # Keep title-only requests as title searches; this post-filter applies only
+    # when a three-digit course number is present.
+    if not re.search(r"\b\d{3}[A-Za-z]?\b", query):
+        return None
+    phrase = subject_phrase(query)
+    return (phrase.upper(), False) if phrase else None
+
+def course_matches_subject_query(course, subject_query):
+    """Match full names exactly and short forms against code or course-title words."""
+    if not subject_query:
+        return True
+    subject, exact = subject_query
+    code_subject = course["code"].split("_", 1)[0].upper()
+    if exact:
+        return code_subject == subject
+    return code_subject.startswith(subject) or bool(re.search(rf"\b{re.escape(subject)}\w*", course["title"], re.I))
+
+def requested_subject_prefix(query):
+    """Compatibility helper for the course-scope code paths."""
+    subject_query = requested_subject_query(query)
+    return subject_query[0] if subject_query else None
+
+def conventional_directory_name(label):
+    """Turn an inverted directory heading into its conventional school name."""
+    label = text(label)
+    if label == "Southern Medical Program, Faculty of Medicine":
+        return "Medicine (Southern Medical Program)"
+    compound = re.fullmatch(r"(.+),\s+(.+\s+(?:Faculty|School)\s+of)", label)
+    if compound:
+        label = f"{compound.group(2)} {compound.group(1)}"
+    else:
+        inverted = re.fullmatch(r"(.+),\s+(Faculty|School)\s+of", label)
+        if inverted:
+            label = f"{inverted.group(2)} of {inverted.group(1)}"
+    return re.sub(r"^(?:Faculty|School) of\s+", "", label)
+
+@lru_cache(maxsize=2)
+def campus_faculties(campus="vancouver"):
+    """Return top-level faculties and schools from the official campus directory."""
+    if campus not in CALENDARS:
+        raise ValueError("Choose a valid campus.")
+    page = get(CALENDARS[campus]["faculty_directory"]).decode("utf-8", "replace")
+    if campus == "vancouver":
+        menu = re.search(r"Jump to listings for:</p>\s*<ul>(.*?)</ul>", page, re.S | re.I)
+        labels = re.findall(r"<a\s+[^>]*>(.*?)</a>", menu.group(1), re.S | re.I) if menu else []
+        labels = [label for label in labels if "Graduate and Postdoctoral Studies" not in text(label)]
+        # The Vancouver School of Economics is listed within Arts rather than
+        # as a top-level heading, but must be selectable as its own school.
+        labels.append("Vancouver School of Economics")
+    else:
+        labels = re.findall(r"accordion-heading-large.*?<a\s+[^>]*>(.*?)</a>", page, re.S | re.I)
+        labels = [label for label in labels if "Graduate Studies" not in text(label)]
+    return sorted(set(conventional_directory_name(label) for label in labels))
+
+@lru_cache(maxsize=64)
+def calendar_programs(faculty, campus="vancouver"):
+    if campus not in CALENDARS:
+        raise ValueError("Choose a valid campus.")
+    if campus == "vancouver" and faculty == "Vancouver School of Economics":
+        return [{"name": "Bachelor of International Economics (BIE)", "url": "bie"}]
+    faculty = CALENDAR_FACULTY_ALIASES.get((campus, faculty), faculty)
+    programs_url = CALENDARS[campus]["programs"]
+    page = get(programs_url).decode("utf-8", "replace")
+    entries = []
+    for row in re.findall(r"<tr>(.*?)</tr>", page, re.S):
+        cells = re.findall(r"<td>(.*?)</td>", row, re.S)
+        if len(cells) != 3 or text(cells[1]) != faculty or text(cells[2]) != "Undergraduate":
+            continue
+        link = re.search(r'href="([^"]+)"', cells[0])
+        if link:
+            entries.append({"name": text(cells[0]), "url": urljoin(programs_url, unescape(link.group(1)))})
+    return sorted(entries, key=lambda entry: entry["name"])
+
+@lru_cache(maxsize=2)
+def calendar_faculties(campus="vancouver"):
+    if campus not in CALENDARS:
+        raise ValueError("Choose a valid campus.")
+    page = get(CALENDARS[campus]["programs"]).decode("utf-8", "replace")
+    faculties = set()
+    for row in re.findall(r"<tr>(.*?)</tr>", page, re.S):
+        cells = re.findall(r"<td>(.*?)</td>", row, re.S)
+        if len(cells) == 3 and text(cells[2]) == "Undergraduate":
+            faculties.add(text(cells[1]))
+    return sorted(faculties)
+
+@lru_cache(maxsize=128)
+def calendar_requirement_codes(url):
+    def codes_in(value):
+        return calendar_course_codes(value)
+
+    def json_api_codes(node_url):
+        node = re.search(r"/node/(\d+)", node_url)
+        if not node:
+            return set()
+        calendar = "okanagan" if "okanagan.calendar.ubc.ca" in node_url else "vancouver"
+        payload = get(f"{CALENDARS[calendar]['json_api']}?filter%5Bdrupal_internal__nid%5D={node.group(1)}").decode("utf-8", "replace")
+        return codes_in(payload)
+
+    page = get(url).decode("utf-8", "replace")
+    # The Calendar's own course notation is the filter; no inferred substitutions are made.
+    codes = codes_in(text(page))
+    codes.update(json_api_codes(url))
+    # Several official program landing pages link their actual course table from a
+    # Degree Requirements child page (for example, Dental Hygiene). Landing pages
+    # can contain isolated course references, so always merge the child table.
+    requirement_link = next((href for href, label in re.findall(r'<a\s+[^>]*href="([^"]+)"[^>]*>(.*?)</a>', page, re.S | re.I) if text(label).lower() == "degree requirements"), None)
+    if requirement_link:
+        requirement_url = urljoin(url, unescape(requirement_link))
+        requirement_page = get(requirement_url).decode("utf-8", "replace")
+        codes.update(codes_in(text(requirement_page)))
+        codes.update(json_api_codes(requirement_url))
+    return codes
+
+@lru_cache(maxsize=128)
+def calendar_elective_credit_requirements(url):
+    """Extract only plainly published elective-credit totals for an audit hint.
+
+    Calendar prose is not a complete degree-audit data model.  These totals are
+    deliberately advisory and the client labels them for student/advisor review.
+    """
+    page = get(url).decode("utf-8", "replace")
+    pages = [text(page)]
+    requirement_link = next((href for href, label in re.findall(r'<a\s+[^>]*href="([^"]+)"[^>]*>(.*?)</a>', page, re.S | re.I) if text(label).lower() == "degree requirements"), None)
+    if requirement_link:
+        pages.append(text(get(urljoin(url, unescape(requirement_link))).decode("utf-8", "replace")))
+    credits = set()
+    for value in pages:
+        credits.update(int(number) for number in re.findall(r"\b(\d{1,3})\s+credits?\s+(?:of\s+)?(?:[a-z&/ -]+\s+)?electives?\b", value, re.I))
+        credits.update(int(number) for number in re.findall(r"\belectives?\s*[:—-]?\s*(\d{1,3})\s+credits?\b", value, re.I))
+    return tuple(sorted(credits))
+
+@lru_cache(maxsize=128)
+def calendar_total_degree_credit_requirements(url):
+    """Return plainly stated program-wide credit totals from Calendar prose."""
+    page = get(url).decode("utf-8", "replace")
+    pages = [text(page)]
+    requirement_link = next((href for href, label in re.findall(r'<a\s+[^>]*href="([^"]+)"[^>]*>(.*?)</a>', page, re.S | re.I) if text(label).lower() == "degree requirements"), None)
+    if requirement_link:
+        pages.append(text(get(urljoin(url, unescape(requirement_link))).decode("utf-8", "replace")))
+    credits = set()
+    patterns = (
+        r"\b(?:minimum of|at least|complete|completion of|requires?|requirement(?:s)? (?:is|are))\D{0,45}(\d{2,3})\s+credits?\b",
+        r"\b(\d{2,3})\s+credits?\s+(?:are|is)\s+(?:required|needed)\b",
+        r"\b(\d{2,3})\s+credits?\s+(?:for|to complete)\s+(?:the|this)\s+(?:degree|program)\b",
+    )
+    for value in pages:
+        for pattern in patterns:
+            credits.update(int(number) for number in re.findall(pattern, value, re.I))
+    # This endpoint is used for undergraduate degree audits. Smaller values on
+    # a program page are commonly a year, concentration, or elective subtotal;
+    # showing one as the entire degree total would create false confidence.
+    return tuple(sorted(number for number in credits if 60 <= number <= 300))
+
+def degree_audit_rules(program, specialization="", specialization_name="", campus="vancouver"):
+    """Return the published named-course rules and advisory elective totals."""
+    selected_codes, label, requirements_url = program_courses(program, "1", specialization, specialization_name, campus)
+    if selected_codes is None:
+        raise ValueError("Choose a program or specialization before running a degree audit.")
+    is_exact_named_requirement_set = program == "bie" or (program == "faculty:Vancouver School of Economics" and specialization == "bie")
+    codes = codes_for_campus(all_program_requirement_codes(program, selected_codes, specialization), campus)
+    elective_credits = calendar_elective_credit_requirements(requirements_url)
+    total_credits = calendar_total_degree_credit_requirements(requirements_url)
+    return sorted(codes), label, requirements_url, elective_credits, total_credits, is_exact_named_requirement_set
+
+def program_courses(program, year, specialization="", specialization_name="", campus="vancouver"):
+    if campus not in CAMPUSES:
+        raise ValueError("Choose a valid campus.")
+    if program.startswith("faculty:"):
+        faculty = program.split(":", 1)[1]
+        if faculty == "Vancouver School of Economics" and specialization == "bie":
+            if campus != "vancouver":
+                raise ValueError("BIE is offered at UBC Vancouver only.")
+            if year not in PROGRAMS["bie"]["years"]:
+                raise ValueError("Choose a valid BIE year.")
+            return PROGRAMS["bie"]["years"][year], PROGRAMS["bie"]["label"], BIE_CALENDAR_URL
+        if faculty not in campus_faculties(campus):
+            raise ValueError("Choose an official undergraduate faculty or school.")
+        if specialization == "undecided":
+            return None, f"{faculty} — Undecided", CALENDARS[campus]["programs"]
+        options = calendar_programs(faculty, campus)
+        matching_options = [option for option in options if option["url"] == specialization]
+        selected_option = next((option for option in matching_options if option["name"] == specialization_name), matching_options[0] if matching_options else None)
+        if selected_option is None:
+            raise ValueError("Choose an official Arts or Science specialization.")
+        return calendar_requirement_codes(specialization), selected_option["name"], specialization
+    if program not in PROGRAMS or year not in PROGRAMS[program]["years"]:
+        raise ValueError("Select a supported program and valid year.")
+    return PROGRAMS[program]["years"][year], PROGRAMS[program]["label"], BIE_CALENDAR_URL
+
+def all_program_requirement_codes(program, selected_codes, specialization=""):
+    if program == "bie" or (program == "faculty:Vancouver School of Economics" and specialization == "bie"):
+        return set().union(*(rules for rules in PROGRAMS["bie"]["years"].values()))
+    return selected_codes
+
+def codes_for_campus(codes, campus):
+    """Translate Calendar's campus suffix to the selected Course Search campus."""
+    suffix = "_V" if campus == "vancouver" else "_O"
+    return {re.sub(r"_[VO](?=\s)", suffix, code) for code in codes} if codes is not None else None
+
+def primary_subject_prefix(codes):
+    prefixes = [code.split("_", 1)[0] for code in codes if re.search(r"_[VO]\s", code)]
+    return Counter(prefixes).most_common(1)[0][0] if prefixes else None
+
+def filter_courses_by_scope(courses, scope, selected_codes, all_codes, campus="vancouver"):
+    if scope == "required":
+        return [course for course in courses if course["code"] in selected_codes]
+    prefix = primary_subject_prefix(all_codes)
+    if not prefix:
+        return []
+    suffix = "V" if campus == "vancouver" else "O"
+    discipline_courses = [course for course in courses if course["code"].startswith(f"{prefix}_{suffix}")]
+    if scope == "all":
+        return discipline_courses
+    return [course for course in discipline_courses if course["code"] not in all_codes]
+
+def catalog_fallback_for_bare_code(courses, scope, requested_number, requested_prefix, all_codes, campus="vancouver"):
+    """Keep a bare code useful when its selected discipline has no such offering.
+
+    A number such as 101 has no subject information.  It searches the selected
+    field first, but a zero result should not be mistaken for a broken course
+    lookup just because UBC does not offer (for example) ANTH 101.  Explicit
+    subject requests stay strict: ANTH 101 must not become an unrelated result.
+    """
+    if scope != "field" or not requested_number or requested_prefix:
+        return None
+    prefix = primary_subject_prefix(all_codes)
+    suffix = "V" if campus == "vancouver" else "O"
+    if prefix and any(course["code"].startswith(f"{prefix}_{suffix}") for course in courses):
+        return None
+    return [{**course, "catalogFallback": True} for course in courses]
+
+def catalog_courses(query, term, campus, resolved_subject=None, limit=None):
+    """Fetch every Course Search card matching a query at one campus and term."""
+    resolved_subject = resolved_subject if resolved_subject is not None else resolve_subject(query, campus)[0]
+    params = build_search_params(query, term, campus, resolved_subject["id"] if resolved_subject else None)
+
+    def parse_cards(page):
+        cards = re.findall(r"<article class=\"relative shadow ubc-card.*?</article>", page, re.S)
+        records = []
+        for card in cards:
+            code_match = re.search(r"Course Code:\s*([^<]+)", card)
+            id_match = re.search(r'data-course-id="([^"]+)"', card)
+            title_match = re.search(r'field--name-title[^>]*>(.*?)</span>', card, re.S)
+            # The result card includes Campus, Subject, and Credits as nested
+            # paragraphs. The official catalogue description is the paragraph
+            # immediately after that metadata block and before its sections.
+            description_match = re.search(r'</div>\s*<p[^>]*>\s*(.*?)\s*</p>\s*<div\s+class="course-sections-root"', card, re.S)
+            if code_match and id_match and title_match:
+                metadata = text(card)
+                credits_match = re.search(r'\bCredits?\s*:?\s*(\d+(?:\.\d+)?)\b', metadata, re.I)
+                records.append({
+                    "code": text(code_match.group(1)),
+                    "id": id_match.group(1),
+                    "title": text(title_match.group(1)),
+                    "description": text(description_match.group(1)) if description_match else "",
+                    "credits": float(credits_match.group(1)) if credits_match else None,
+                })
+        return records
+
+    first_page = get(f"{COURSE_SEARCH}?{urlencode({**params, 'page': 0})}").decode("utf-8", "replace")
+    count_match = re.search(r"Displaying\s+\d+\s+-\s+\d+\s+of\s+(\d+)\s+courses", first_page)
+    total = int(count_match.group(1)) if count_match else 0
+    results = parse_cards(first_page)
+    if limit is None:
+        for page_number in range(1, max(1, (total + 9) // 10)):
+            page = get(f"{COURSE_SEARCH}?{urlencode({**params, 'page': page_number})}").decode("utf-8", "replace")
+            results.extend(parse_cards(page))
+    subject_query = None if resolved_subject else requested_subject_query(query)
+    if subject_query:
+        results = [course for course in results if course_matches_subject_query(course, subject_query)]
+    return results[:limit] if limit is not None else results
+
+def broad_search_courses(query):
+    """Return an unconstrained catalog search across both UBC campuses and terms."""
+    searches = [(term, campus) for campus in CAMPUSES for term in TERMS]
+    with ThreadPoolExecutor(max_workers=len(searches)) as executor:
+        result_sets = executor.map(lambda item: catalog_courses(query, item[0], item[1]), searches)
+        return [(course, term, campus) for (term, campus), courses in zip(searches, result_sets) for course in courses]
+
+def close_match_groups(subjects, terms, campus, limit=12):
+    """Find a small, campus-specific set of related courses after a zero result."""
+    matches, seen = [], set()
+    for subject in subjects:
+        if subject["campus"] != campus:
+            continue
+        for term in terms:
+            remaining = limit - len(matches)
+            if remaining <= 0:
+                return matches
+            for course in catalog_courses(subject["name"], term, campus, subject, remaining):
+                key = (course["code"], term, campus)
+                if key not in seen:
+                    seen.add(key)
+                    matches.append((course, term, campus))
+    return matches
+
+def search_courses(query, term, program, year, specialization="", scope="required", specialization_name="", campus="vancouver"):
+    allowed_courses, label, requirements_url = program_courses(program, year, specialization, specialization_name, campus)
+    if scope not in ("required", "field", "all"):
+        raise ValueError("Choose required courses, other discipline courses, or all discipline courses.")
+    if allowed_courses is None and scope in ("field", "all"):
+        raise ValueError("Choose a specialization before searching courses in a discipline.")
+    all_requirement_codes = codes_for_campus(all_program_requirement_codes(program, allowed_courses, specialization), campus)
+    allowed_courses = codes_for_campus(allowed_courses, campus)
+    resolved_subject, _ = resolve_subject(query, campus)
+    params = build_search_params(query, term, campus, resolved_subject["id"] if resolved_subject else None)
+    subject_query = None if resolved_subject else requested_subject_query(query)
+    requested_prefix = subject_query[0] if subject_query else None
+    requested_number = params.get("course_number")
+    relevant_codes = allowed_courses if scope == "required" else all_requirement_codes
+    if requested_number and relevant_codes is not None:
+        matching_codes = [code for code in relevant_codes if re.search(rf"\s{re.escape(requested_number)}[A-Z]?$", code)]
+        if scope == "required" and not matching_codes:
+            return [], label, requirements_url
+    results = catalog_courses(query, term, campus, resolved_subject)
+    if allowed_courses is None:
+        return results, label, requirements_url
+    filtered = filter_courses_by_scope(results, scope, allowed_courses, all_requirement_codes, campus)
+    if subject_query:
+        filtered = [course for course in filtered if course_matches_subject_query(course, subject_query)]
+    fallback = catalog_fallback_for_bare_code(results, scope, requested_number, requested_prefix, all_requirement_codes, campus)
+    if fallback is not None:
+        filtered = fallback
+    return filtered, label, requirements_url
+
+@lru_cache(maxsize=512)
+def sections(course_id, term, campus="vancouver"):
+    params = {
+        "include": "field_delivery_mode,field_instructional_method,field_status",
+        "filter[field_course.id]": course_id,
+        "filter[field_is_visible]": "1",
+        "filter[field_academic_term.meta.drupal_internal__target_id]": academic_period(term, campus),
+        "fields[node--section]": "title,field_section_number,field_delivery_mode,field_instructional_method,field_start_time,field_end_time,field_days,field_status",
+    }
+    payload = json.loads(get(f"{API}?{urlencode(params)}"))
+    labels = {item["id"]: item["attributes"].get("name", "") for item in payload.get("included", [])}
+    output = []
+    for item in payload.get("data", []):
+        attributes, relationships = item["attributes"], item.get("relationships", {})
+        def label(name):
+            relation = relationships.get(name, {}).get("data") or {}
+            return labels.get(relation.get("id"), "Not listed")
+        output.append({
+            "section": attributes.get("field_section_number") or attributes.get("title", "").split("Sec ")[-1],
+            "component": label("field_instructional_method"),
+            "delivery": label("field_delivery_mode"),
+            "status": label("field_status"),
+            "days": normalize_days(attributes.get("field_days") or []),
+            "start": attributes.get("field_start_time"),
+            "end": attributes.get("field_end_time"),
+        })
+    return output
+
+def matching_delivery_sections(section_set, delivery):
+    if delivery not in DELIVERY_MODES:
+        raise ValueError("Choose in-person, online, or hybrid delivery.")
+    if delivery == "all":
+        return section_set
+    expected = DELIVERY_MODES[delivery].lower().replace("-", " ")
+    return [section for section in section_set if section["delivery"].lower().replace("-", " ") == expected]
+
+def courses_with_sections(grouped_courses, delivery):
+    """Attach visible matching sections to catalogue cards."""
+    with ThreadPoolExecutor(max_workers=6) as executor:
+        section_sets = executor.map(lambda item: sections(item[0]["id"], item[1], item[2]), grouped_courses)
+        return [
+            {**course, "term": course_term, "campus": CAMPUSES[course_campus]["label"], "sections": filtered_sections}
+            for (course, course_term, course_campus), section_set in zip(grouped_courses, section_sets)
+            if (filtered_sections := matching_delivery_sections(section_set, delivery))
+        ]
+
+def canonical_calendar_course_code(value, campus):
+    """Normalize a course reference for a campus Calendar subject page."""
+    match = re.search(r"\b([A-Z&]{2,10})(?:_([VO]))?\s*(\d{3}[A-Z]?)\b", str(value or "").upper())
+    if not match:
+        return ""
+    return f"{match.group(1)}_{match.group(2) or ('V' if campus == 'vancouver' else 'O')} {match.group(3)}"
+
+def course_references(value, campus):
+    return sorted({canonical_calendar_course_code(match.group(0), campus) for match in re.finditer(r"\b[A-Z&]{2,10}(?:_[VO])?\s*\d{3}[A-Z]?\b", value or "") if canonical_calendar_course_code(match.group(0), campus)})
+
+def registration_clause(value, labels):
+    match = re.search(rf"(?:{'|'.join(labels)})\s*:\s*(.*?)(?=(?:Prerequisite|Pre-?requisite|Corequisite|Co-?requisite|Equivalency|Registration restricted|Restricted to|Credit will|This course|May not be taken|$))", value, re.I)
+    return match.group(1).strip(" .;") if match else ""
+
+@lru_cache(maxsize=512)
+def calendar_course_registration_details(code, campus="vancouver"):
+    """Read public Calendar eligibility notes; Workday remains the registration authority."""
+    canonical = canonical_calendar_course_code(code, campus)
+    if not canonical or campus not in CALENDARS:
+        raise ValueError("Choose a valid campus course code.")
+    subject = canonical.split("_", 1)[0].lower() + canonical.split("_", 1)[1][0].lower()
+    calendar_root = urlparse(CALENDARS[campus]["programs"])
+    url = f"{calendar_root.scheme}://{calendar_root.netloc}/course-descriptions/subject/{subject}"
+    try:
+        page = text(get(url).decode("utf-8", "replace"))
+    except Exception:
+        return {"code": canonical, "credits": None, "prerequisite": "", "corequisite": "", "restriction": "", "duplicateCredit": "", "prerequisiteCodes": [], "corequisiteCodes": [], "duplicateCreditCodes": [], "source": url, "available": False}
+    heading_code = re.escape(canonical).replace(r"\ ", r"\s*(?:-\s*)?")
+    heading = re.compile(rf"{heading_code}\s*\(([^)]*)\)\s*(.*?)(?=(?:\b[A-Z&]{{2,10}}_[VO]\s*(?:-\s*)?\d{{3}}[A-Z]?\s*\()|$)", re.S | re.I)
+    match = heading.search(page)
+    if not match:
+        return {"code": canonical, "credits": None, "prerequisite": "", "corequisite": "", "restriction": "", "duplicateCredit": "", "prerequisiteCodes": [], "corequisiteCodes": [], "duplicateCreditCodes": [], "source": url, "available": False}
+    credits_match = re.search(r"\d+(?:\.\d+)?", match.group(1))
+    detail = match.group(2)
+    prerequisite = registration_clause(detail, ("Prerequisite", "Pre-requisite"))
+    corequisite = registration_clause(detail, ("Corequisite", "Co-requisite"))
+    restrictions = re.findall(r"[^.]*?(?:Registration restricted|Restricted to|May not be taken)[^.]*\.", detail, re.I)
+    duplicate = " ".join(re.findall(r"[^.]*?(?:Credit will be granted|Credit will only be granted|Equivalency)[^.]*\.", detail, re.I))
+    return {
+        "code": canonical,
+        "credits": float(credits_match.group(0)) if credits_match else None,
+        "prerequisite": prerequisite,
+        "corequisite": corequisite,
+        "restriction": " ".join(restrictions),
+        "duplicateCredit": duplicate,
+        "prerequisiteCodes": course_references(prerequisite, campus),
+        "corequisiteCodes": course_references(corequisite, campus),
+        "duplicateCreditCodes": course_references(duplicate, campus),
+        "source": url,
+        "available": True,
+    }
+
+def cache_search_candidates(key, build):
+    """Keep catalog cards in memory so later result pages fetch only sections."""
+    if key in SEARCH_CANDIDATE_CACHE:
+        SEARCH_CANDIDATE_CACHE.move_to_end(key)
+        return SEARCH_CANDIDATE_CACHE[key]
+    value = build()
+    SEARCH_CANDIDATE_CACHE[key] = value
+    if len(SEARCH_CANDIDATE_CACHE) > 32:
+        SEARCH_CANDIDATE_CACHE.popitem(last=False)
+    return value
+
+def search_candidates(query, term, program, specialization, specialization_name, year, scope, campus, delivery, advanced):
+    """Build and cache catalog candidates without eagerly fetching every section."""
+    key = (query, term, program, specialization, specialization_name, year, scope, campus, delivery, advanced)
+    def build():
+        if advanced:
+            course_terms = terms_to_search(term)
+            grouped_courses, label, requirements_url = [], None, None
+            _, subject_suggestions = resolve_subject(query, campus)
+            for course_term in course_terms:
+                courses, label, requirements_url = search_courses(query, course_term, program, year, specialization, scope, specialization_name, campus)
+                grouped_courses.extend((course, course_term, campus) for course in courses)
+            scope_label = {"required": "Required courses", "field": "Other courses in this discipline", "all": "All courses in this discipline"}[scope]
+            return tuple(grouped_courses), label, requirements_url, scope_label, tuple(subject_suggestions), course_terms, campus, delivery, year
+        grouped_courses = broad_search_courses(query)
+        subject_suggestions = []
+        for subject_campus in CAMPUSES:
+            _, suggestions = resolve_subject(query, subject_campus)
+            subject_suggestions.extend(suggestions)
+        return tuple(grouped_courses), "All UBC programs, faculties, and specializations", CALENDARS["vancouver"]["programs"], "All catalog courses", tuple(subject_suggestions), tuple(TERMS), "all", "all", ""
+    return cache_search_candidates(key, build)
+
+class LocalThreadingHTTPServer(ThreadingHTTPServer):
+    """HTTP server that never blocks on macOS reverse DNS for localhost."""
+    def server_bind(self):
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+class Handler(SimpleHTTPRequestHandler):
+    def address_string(self):
+        """Log local client addresses without a blocking reverse-DNS lookup."""
+        return self.client_address[0]
+
+    def end_headers(self):
+        # The frontend controls search rendering. Never let a browser retain an
+        # older app.js or stylesheet after the local server has been restarted.
+        if urlparse(self.path).path in ("/", "/index.html", "/app.js", "/styles.css"):
+            self.send_header("Cache-Control", "no-store, max-age=0")
+        super().end_headers()
+
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        if parsed.path == "/api/faculties":
+            campus = parse_qs(parsed.query).get("campus", [""])[0]
+            if campus not in CAMPUSES:
+                self.send_error(400, "Choose Vancouver or Okanagan before choosing a faculty or program.")
+                return
+            body = json.dumps(campus_faculties(campus)).encode()
+            self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+            return
+        if parsed.path == "/api/programs":
+            faculty = parse_qs(parsed.query).get("faculty", [""])[0]
+            campus = parse_qs(parsed.query).get("campus", [""])[0]
+            if campus not in CAMPUSES or faculty not in campus_faculties(campus):
+                self.send_error(400, "Choose an undergraduate faculty or school offered at the selected campus.")
+                return
+            body = json.dumps(calendar_programs(faculty, campus)).encode()
+            self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+            return
+        if parsed.path == "/api/degree-audit":
+            args = parse_qs(parsed.query)
+            program = args.get("program", [""])[0]
+            specialization = args.get("specialization", [""])[0]
+            specialization_name = args.get("specializationName", [""])[0]
+            campus = args.get("campus", [""])[0]
+            if not program or campus not in CAMPUSES:
+                self.send_error(400, "Choose a campus and program before running a degree audit.")
+                return
+            try:
+                codes, label, requirements_url, elective_credits, total_credits, exact_named_requirements = degree_audit_rules(program, specialization, specialization_name, campus)
+                rule_metadata = {
+                    "version": RULES_DATA_VERSION,
+                    "source": "UBC Academic Calendar",
+                    "sourceUrl": requirements_url,
+                    "fetchedAt": datetime.now(timezone.utc).isoformat(),
+                    "namedCourseConfidence": "exact" if exact_named_requirements else "reference",
+                    "programCreditConfidence": "published" if total_credits else "not-extracted",
+                    "electiveCreditConfidence": "published" if elective_credits else "not-extracted",
+                }
+                body = json.dumps({"programLabel": label, "requirementsUrl": requirements_url, "requiredCodes": codes, "electiveCreditRequirements": elective_credits, "programCreditRequirements": total_credits, "exactNamedRequirements": exact_named_requirements, "transferCreditsUrl": TRANSFER_CREDITS_URL, "ruleMetadata": rule_metadata}).encode()
+                self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Cache-Control", "no-store"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+            except Exception as error:
+                self.send_error(502, f"Degree requirements could not be reached: {error}")
+            return
+        if parsed.path == "/api/registration-readiness":
+            args = parse_qs(parsed.query)
+            campus = args.get("campus", [""])[0]
+            codes = [canonical_calendar_course_code(code, campus) for code in args.get("code", [])]
+            codes = [code for code in dict.fromkeys(codes) if code]
+            if campus not in CAMPUSES or not codes or len(codes) > 40:
+                self.send_error(400, "Provide up to 40 valid course codes for one campus.")
+                return
+            try:
+                with ThreadPoolExecutor(max_workers=min(6, len(codes))) as executor:
+                    results = list(executor.map(lambda course: calendar_course_registration_details(course, campus), codes))
+                body = json.dumps({"campus": campus, "courses": results}).encode()
+                self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Cache-Control", "no-store"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+            except Exception as error:
+                self.send_error(502, f"Public Calendar course requirements could not be reached: {error}")
+            return
+        if parsed.path != "/api/search":
+            return super().do_GET()
+        args = parse_qs(parsed.query)
+        query = args.get("query", [""])[0].strip()
+        term = args.get("term", ["t1"])[0]
+        program = args.get("program", [""])[0]
+        specialization = args.get("specialization", [""])[0]
+        specialization_name = args.get("specializationName", [""])[0]
+        scope = args.get("scope", ["required"])[0]
+        campus = args.get("campus", ["vancouver"])[0]
+        delivery = args.get("delivery", ["in-person"])[0]
+        year = args.get("year", [""])[0]
+        advanced = args.get("advanced", ["0"])[0] == "1"
+        page_value = args.get("page", ["1"])[0]
+        if not query or (advanced and (not program or not year or campus not in CAMPUSES or delivery not in DELIVERY_MODES)):
+            self.send_error(400, "Provide a query. Advanced search also requires a program, year, campus, and delivery mode.")
+            return
+        try:
+            page = int(page_value)
+            if page < 1:
+                raise ValueError("Choose a valid result page.")
+            grouped_courses, label, requirements_url, scope_label, subject_suggestions, course_terms, campus, delivery, year = search_candidates(query, term, program, specialization, specialization_name, year, scope, campus, delivery, advanced)
+            page_count = max(1, (len(grouped_courses) + SEARCH_PAGE_SIZE - 1) // SEARCH_PAGE_SIZE)
+            page = min(page, page_count)
+            start = (page - 1) * SEARCH_PAGE_SIZE
+            result = courses_with_sections(grouped_courses[start:start + SEARCH_PAGE_SIZE], delivery)
+            close_courses = courses_with_sections(close_match_groups(subject_suggestions, course_terms, campus)[:SEARCH_PAGE_SIZE], delivery) if advanced and page == 1 and not grouped_courses else []
+            total = len(grouped_courses) or len(close_courses)
+            if close_courses:
+                page_count = 1
+            campus_label = "Both campuses" if campus == "all" else CAMPUSES[campus]["label"]
+            deduplicated_suggestions = []
+            seen_suggestions = set()
+            for suggestion in subject_suggestions:
+                key = (suggestion["name"], suggestion["campus"])
+                if key not in seen_suggestions:
+                    seen_suggestions.add(key)
+                    deduplicated_suggestions.append(suggestion)
+            body = json.dumps({"advanced": advanced, "term": term, "campusLabel": campus_label, "deliveryLabel": DELIVERY_MODES[delivery], "programLabel": label, "requirementsUrl": requirements_url, "year": year, "scopeLabel": scope_label, "subjectSuggestions": deduplicated_suggestions, "courses": result, "closeCourses": close_courses, "page": page, "pageCount": page_count, "total": total}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except Exception as error:
+            self.send_error(502, f"UBC Course Search could not be reached: {error}")
+
+if __name__ == "__main__":
+    print("Serving UBC Course Planning Tool at http://127.0.0.1:8000")
+    LocalThreadingHTTPServer(("127.0.0.1", 8000), Handler).serve_forever()

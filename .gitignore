@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.DS_Store
+
+# Local planner exports may contain personal academic planning data.
+ubc-course-planner-*.json
+ubc-course-planning-tool-*.json
+
+# Local workspace notes, not application source.
+Prompt.text
