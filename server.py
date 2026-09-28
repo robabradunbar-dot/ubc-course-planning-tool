@@ -11,6 +11,7 @@ import json
 import re
 import ssl
 from datetime import datetime, timezone
+from pathlib import Path
 
 COURSE_SEARCH = "https://courses.students.ubc.ca/course-search"
 API = "https://courses.students.ubc.ca/jsonapi/node/section"
@@ -65,6 +66,8 @@ TERMS = {
 }
 DELIVERY_MODES = {"all": "All delivery modes", "in-person": "In person", "online": "Online", "hybrid": "Hybrid"}
 SEARCH_PAGE_SIZE = 9
+SCHEDULE_FILE = Path(__file__).with_name("ubcschedule.json")
+MAX_SCHEDULE_FILE_BYTES = 1_000_000
 SEARCH_CANDIDATE_CACHE = OrderedDict()
 DAY_ALIASES = {
     "m": "Mon", "mon": "Mon", "monday": "Mon",
@@ -112,6 +115,26 @@ def get(url):
 def text(value):
     # Keep adjacent table cells and tags from collapsing into one token.
     return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", unescape(value))).strip()
+
+def load_local_schedule():
+    """Read the locally stored planner export without contacting any external service."""
+    if not SCHEDULE_FILE.exists():
+        SCHEDULE_FILE.write_text("{}\n", encoding="utf-8")
+    try:
+        schedule = json.loads(SCHEDULE_FILE.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        raise ValueError("ubcschedule.json is not valid JSON.") from error
+    if not isinstance(schedule, dict):
+        raise ValueError("ubcschedule.json must contain a JSON object.")
+    return schedule
+
+def save_local_schedule(schedule):
+    """Atomically replace the local schedule export after the browser validates it."""
+    if not isinstance(schedule, dict):
+        raise ValueError("Schedule data must be a JSON object.")
+    temporary_file = SCHEDULE_FILE.with_suffix(".tmp")
+    temporary_file.write_text(json.dumps(schedule, indent=2) + "\n", encoding="utf-8")
+    temporary_file.replace(SCHEDULE_FILE)
 
 def normalize_days(values):
     """Convert Course Search day labels to the calendar's Mon–Fri values."""
@@ -715,6 +738,13 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/api/schedule":
+            try:
+                body = json.dumps(load_local_schedule()).encode()
+                self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Cache-Control", "no-store"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+            except ValueError as error:
+                self.send_error(500, str(error))
+            return
         if parsed.path == "/api/faculties":
             campus = parse_qs(parsed.query).get("campus", [""])[0]
             if campus not in CAMPUSES:
@@ -820,6 +850,21 @@ class Handler(SimpleHTTPRequestHandler):
             self.wfile.write(body)
         except Exception as error:
             self.send_error(502, f"UBC Course Search could not be reached: {error}")
+
+    def do_PUT(self):
+        if urlparse(self.path).path != "/api/schedule":
+            self.send_error(404, "Unknown local storage endpoint.")
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if length <= 0 or length > MAX_SCHEDULE_FILE_BYTES:
+                raise ValueError("Schedule updates must be between 1 byte and 1 MB.")
+            schedule = json.loads(self.rfile.read(length).decode("utf-8"))
+            save_local_schedule(schedule)
+            body = b'{"saved":true}'
+            self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Cache-Control", "no-store"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+        except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as error:
+            self.send_error(400, str(error))
 
 if __name__ == "__main__":
     print("Serving UBC Course Planning Tool at http://127.0.0.1:8000")

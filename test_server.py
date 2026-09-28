@@ -47,6 +47,27 @@ class CourseSearchParameterTests(unittest.TestCase):
         styles = Path(__file__).with_name("styles.css").read_text()
         self.assertIn(".advanced-options[hidden] { display:none; }", styles)
 
+    def test_responsive_layout_uses_distinct_desktop_tablet_and_phone_grids(self):
+        styles = Path(__file__).with_name("styles.css").read_text()
+        page = Path(__file__).with_name("index.html").read_text()
+        self.assertIn("@media (min-width:1280px)", styles)
+        self.assertIn(".workspace { grid-template-columns:1fr; gap:28px; }", styles)
+        self.assertIn(".sidebar { grid-template-columns:repeat(4,minmax(0,1fr)); align-items:start; }", styles)
+        self.assertIn(".sidebar,.sidebar-column { display:grid; gap:16px; min-width:0; }", styles)
+        self.assertIn("@media (min-width:721px) and (max-width:1279px)", styles)
+        self.assertIn("@media (max-width:720px)", styles)
+        self.assertIn(".sidebar { grid-template-columns:repeat(2,minmax(0,1fr));", styles)
+        self.assertNotIn("@media (max-width:1200px) { .sidebar", page)
+
+    def test_responsive_layout_prevents_cards_and_scenario_controls_from_overflowing_the_viewport(self):
+        styles = Path(__file__).with_name("styles.css").read_text()
+        self.assertIn("html,body { max-width:100%; overflow-x:hidden; }", styles)
+        self.assertIn(".workspace { display:grid; grid-template-columns:minmax(0,1fr) 310px; gap:22px; align-items:start; min-width:0; }", styles)
+        self.assertIn(".sidebar,.sidebar-column { display:grid; gap:16px; min-width:0; }", styles)
+        self.assertIn(".scenario-heading h2,.scenario-select { min-width:0; overflow-wrap:anywhere; }", styles)
+        self.assertIn("@media (max-width:420px)", styles)
+        self.assertIn(".scenario-controls label,.scenario-controls button { flex:1 1 100%; width:100%; }", styles)
+
     def test_scope_picker_offers_all_courses_in_the_discipline(self):
         page = Path(__file__).with_name("index.html").read_text()
         self.assertIn('<option value="all">All courses in this discipline</option>', page)
@@ -60,7 +81,7 @@ class CourseSearchParameterTests(unittest.TestCase):
     def test_search_frontend_is_cache_busted_after_local_server_restarts(self):
         page = Path(__file__).with_name("index.html").read_text()
         server = Path(__file__).with_name("server.py").read_text()
-        self.assertIn('src="app.js?v=scenario-persistence-1"', page)
+        self.assertIn('src="app.js?v=disk-schedule-1"', page)
         self.assertIn('self.send_header("Cache-Control", "no-store, max-age=0")', server)
 
     def test_local_server_logging_never_blocks_on_reverse_dns(self):
@@ -140,7 +161,7 @@ class CourseSearchParameterTests(unittest.TestCase):
     def test_browser_planner_store_validates_migrates_and_persists_calendar_entries(self):
         page = Path(__file__).with_name("index.html").read_text()
         app = Path(__file__).with_name("app.js").read_text()
-        self.assertIn('const PLANNER_STORAGE_KEY = "ubc-course-finder-planner", PLANNER_RECOVERY_STORAGE_KEY = "ubc-course-finder-planner-recovery", PLANNER_SCHEMA_VERSION = 5', app)
+        self.assertIn('const PLANNER_STORAGE_KEY = "ubc-course-finder-planner", PLANNER_RECOVERY_STORAGE_KEY = "ubc-course-finder-planner-recovery", PLANNER_DISK_STORAGE_ENDPOINT = "/api/schedule", PLANNER_SCHEMA_VERSION = 5', app)
         self.assertIn("function validatePlannerStore(value)", app)
         self.assertIn("function migrateLegacyCalendar(value)", app)
         self.assertIn("selectedSections", app)
@@ -152,17 +173,21 @@ class CourseSearchParameterTests(unittest.TestCase):
         self.assertIn('id="calendar-storage-status"', page)
         self.assertIn(".complete-course", page)
 
-    def test_schedule_scenarios_survive_restarts_with_legacy_and_recovery_fallbacks(self):
+    def test_schedule_scenarios_load_and_save_through_the_local_disk_snapshot(self):
         app = Path(__file__).with_name("app.js").read_text()
-        scenario_calendar = app[app.index("function normalizedScenarioCalendar"):app.index("function migrateLegacyCalendar")]
-        self.assertIn("const legacyEntries = Array.isArray(source.calendar?.entries) ? source.calendar.entries : [];", scenario_calendar)
-        self.assertIn("if (!Object.keys(plansByPeriod).length && legacyEntries.length)", scenario_calendar)
-        self.assertIn("function readPlannerSnapshot(key)", app)
-        self.assertIn("function savedPlanEntryCount(store)", app)
-        self.assertIn("function rawScheduleEntryCount(value)", app)
-        self.assertIn("const primaryRaw = readPlannerSnapshot(PLANNER_STORAGE_KEY), recoveryRaw = readPlannerSnapshot(PLANNER_RECOVERY_STORAGE_KEY);", app)
+        server = Path(__file__).with_name("server.py").read_text()
+        self.assertIn('PLANNER_DISK_STORAGE_ENDPOINT = "/api/schedule"', app)
+        self.assertIn("function hydratePlannerFromDisk()", app)
+        self.assertIn('fetch(PLANNER_DISK_STORAGE_ENDPOINT, { cache: "no-store" })', app)
         persist = app[app.index("function persistPlannerStore"):app.index("function exportPlannerData")]
+        self.assertIn('method: "PUT"', persist)
+        self.assertIn("Saving to ubcschedule.json…", persist)
         self.assertLess(persist.index("localStorage.setItem(PLANNER_RECOVERY_STORAGE_KEY, snapshot);"), persist.index("localStorage.setItem(PLANNER_STORAGE_KEY, snapshot);"))
+        self.assertIn('SCHEDULE_FILE = Path(__file__).with_name("ubcschedule.json")', server)
+        self.assertIn("def load_local_schedule():", server)
+        self.assertIn("def save_local_schedule(schedule):", server)
+        self.assertIn('parsed.path == "/api/schedule"', server)
+        self.assertIn("def do_PUT(self):", server)
 
     def test_planner_safeguards_version_and_bound_imports_with_confirmed_transfer_equivalencies(self):
         page = Path(__file__).with_name("index.html").read_text()
@@ -192,7 +217,7 @@ class CourseSearchParameterTests(unittest.TestCase):
         page = Path(__file__).with_name("index.html").read_text()
         app = Path(__file__).with_name("app.js").read_text()
         self.assertIn("MAX_SCHEDULE_PLANS = 4", app)
-        self.assertIn("function plansForPeriod(year = activeYear, term = activeTerm)", app)
+        self.assertIn("function plansForPeriod(year = activeYear, term = activeTerm, create = false)", app)
         self.assertIn("function activePlanForPeriod(year = activeYear, term = activeTerm)", app)
         self.assertIn("function createSchedulePlan(duplicate = false, direct = false)", app)
         self.assertIn("function planMetrics(plan)", app)
@@ -217,27 +242,44 @@ class CourseSearchParameterTests(unittest.TestCase):
         self.assertIn('remove.className = "scenario-remove"', scenario_controls)
         self.assertIn('remove.addEventListener("click", () => removeSchedulePlan(plan.id))', scenario_controls)
         self.assertIn("function activateSchedulePlan(planId)", app)
-        self.assertIn("function removeSchedulePlan(planId = activePlanForPeriod().id)", app)
+        self.assertIn('function removeSchedulePlan(planId = "")', app)
         self.assertIn('removeSchedulePlanButton.addEventListener("click", () => removeSchedulePlan())', app)
         self.assertIn("const removedIndex = plans.findIndex(candidate => candidate.id === plan.id)", app)
         self.assertIn("(remainingPlans[removedIndex - 1] || remainingPlans[0]).id", app)
         self.assertIn(".scenario-select:hover", styles)
         self.assertIn(".scenario-remove:hover:not(:disabled)", styles)
 
+    def test_sidebar_cards_are_grouped_into_independent_columns_to_avoid_empty_grid_rows(self):
+        app = Path(__file__).with_name("app.js").read_text()
+        self.assertIn("function arrangeSidebarColumns()", app)
+        self.assertIn("column(selectedCard, sourceCard)", app)
+        self.assertIn("column(scenarioCard, readinessCard)", app)
+        self.assertIn("column(calendarCard, transferCard), column(completedCard, degreeCard)", app)
+
+    def test_new_planners_start_without_seed_courses_or_scenarios(self):
+        app = Path(__file__).with_name("app.js").read_text()
+        schedule_file = Path(__file__).with_name("ubcschedule.json")
+        self.assertNotIn("seedCalendarEntries", app)
+        self.assertIn('plansByPeriod: {}, activePlanIds: {}', app)
+        self.assertIn('No schedule scenarios yet. Choose New plan to begin.', app)
+        self.assertTrue(schedule_file.exists())
+        self.assertIsInstance(__import__("json").loads(schedule_file.read_text()), dict)
+
     def test_calendar_scenario_buttons_create_and_activate_empty_or_copied_plans(self):
         app = Path(__file__).with_name("app.js").read_text()
         create_plan = app[app.index("function createSchedulePlan"):app.index("function removeSchedulePlan")]
         self.assertIn("const sourcePlan = activePlanForPeriod();", create_plan)
         self.assertIn("const defaultName = planName(plans.length);", create_plan)
-        self.assertIn("duplicate ? sourcePlan.entries.map(clonePlanEntry) : []", create_plan)
+        self.assertIn("duplicate && sourcePlan ? sourcePlan.entries.map(clonePlanEntry) : []", create_plan)
         self.assertIn("plannerStore.calendar.activePlanIds[periodKey()] = plan.id", create_plan)
 
     def test_completed_courses_are_displayed_next_to_selected_component(self):
         page = Path(__file__).with_name("index.html").read_text()
         app = Path(__file__).with_name("app.js").read_text()
+        styles = Path(__file__).with_name("styles.css").read_text()
         self.assertIn('id="completed-courses-title">Previously taken classes</h2>', page)
         self.assertIn('id="completed-courses"', page)
-        self.assertIn(".sidebar { grid-template-columns:repeat(2,minmax(0,1fr)); }", page)
+        self.assertIn(".sidebar { grid-template-columns:repeat(2,minmax(0,1fr));", styles)
         self.assertIn("function renderCompletedCourses()", app)
         self.assertIn("renderCompletedCourses();", app)
         self.assertIn('data-completed-course-id="${record.id}"', app)
@@ -259,15 +301,17 @@ class CourseSearchParameterTests(unittest.TestCase):
         self.assertIn("removeCompletedCourse(record.id, true)", app)
         self.assertIn(".record-search:hover { background:#1769c2", page)
 
-    def test_academic_record_uses_one_divider_between_calendar_and_completed_classes(self):
+    def test_academic_record_uses_separate_cards_for_calendar_transfer_and_history(self):
         page = Path(__file__).with_name("index.html").read_text()
         self.assertNotIn(".completed-course-record,.planned-course-record { border-top", page)
-        self.assertIn(".academic-record-divider { height:1px", page)
         self.assertIn('.completed-course-select,.planned-course-record { width:100%; border:0;', page)
         self.assertNotIn(".completed-course-select,.planned-course-record { width:100%; border-right", page)
         self.assertIn('href="styles.css?v=scenario-persistence-1"', page)
-        self.assertLess(page.index('id="planned-courses"'), page.index('class="academic-record-divider"'))
-        self.assertLess(page.index('class="academic-record-divider"'), page.index('id="completed-courses-title"'))
+        self.assertIn('<section class="detail-card" aria-labelledby="planned-courses-title">', page)
+        self.assertIn('<section class="detail-card" aria-labelledby="transfer-credits-title">', page)
+        self.assertIn('<section class="detail-card" aria-labelledby="completed-courses-title">', page)
+        self.assertLess(page.index('id="planned-courses"'), page.index('id="transfer-credits"'))
+        self.assertLess(page.index('id="transfer-credits"'), page.index('id="completed-courses"'))
 
     def test_registration_readiness_surfaces_local_and_workday_recheck_checks(self):
         page = Path(__file__).with_name("index.html").read_text()

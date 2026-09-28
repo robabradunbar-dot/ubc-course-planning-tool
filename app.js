@@ -1,27 +1,6 @@
-const terms = {
-  t1: {
-    label: "Winter Term 1 · September–December",
-    courses: [
-      { code:"ECON 241", title:"Introduction to Global Development", className:"ec241", components:[{section:"Sec 002", type:"Lecture", days:["Tue","Thu"], start:"09:30", end:"11:00", status:"Open"},{section:"L1D", type:"Discussion", days:["Thu"], start:"16:00", end:"17:00", status:"Open"}] },
-      { code:"ECON 315", title:"Intermediate Microeconomics I", className:"ec315", components:[{section:"Sec 001", type:"Lecture", days:["Tue","Thu"], start:"11:00", end:"12:30", status:"Open"},{section:"L01", type:"Discussion", days:["Mon"], start:"16:00", end:"17:00", status:"Open"}] },
-      { code:"ECON 327", title:"Introduction to Empirical Methods", className:"ec327", components:[{section:"Sec 001", type:"Lecture", days:["Mon","Wed"], start:"11:00", end:"12:30", status:"Open"},{section:"L02", type:"Discussion", days:["Wed"], start:"17:00", end:"18:00", status:"Open"}] },
-      { code:"POLI 101", title:"Introduction to Canadian Politics", className:"poli101", components:[{section:"Sec 001", type:"Lecture", days:["Mon","Wed","Fri"], start:"10:00", end:"11:00", status:"Open"},{section:"L1C", type:"Discussion", days:["Mon"], start:"15:00", end:"16:00", status:"Open"}] }
-    ]
-  },
-  t2: {
-    label: "Winter Term 2 · January–April",
-    courses: [
-      { code:"PHIL 220", title:"Symbolic Logic", className:"phil220", components:[{section:"Sec 004", type:"Lecture", days:["Mon","Wed","Fri"], start:"10:00", end:"11:00", status:"Open"}] },
-      { code:"ECON 328", title:"Methods of Empirical Research", className:"ec328", components:[{section:"Sec 001", type:"Lecture", days:["Mon","Wed"], start:"11:00", end:"12:30", status:"Open"},{section:"L01", type:"Discussion", days:["Tue"], start:"17:00", end:"18:00", status:"Open"}] },
-      { code:"ECON 317", title:"Poverty and Inequality", className:"ec317", components:[{section:"Sec 001", type:"Lecture", days:["Mon","Wed"], start:"14:00", end:"15:30", status:"Open"},{section:"L01/L02", type:"Discussion", days:[], start:"", end:"", status:"Open · time not published"}] },
-      { code:"ECON 316", title:"Intermediate Microeconomics II", className:"ec316", components:[{section:"Sec 001", type:"Lecture", days:["Tue","Thu"], start:"14:00", end:"15:30", status:"Open"},{section:"L01", type:"Discussion", days:["Mon"], start:"17:30", end:"18:30", status:"Open"}] },
-      { code:"ECON 309", title:"Intermediate Open Economy Macroeconomics", className:"ec309", components:[{section:"Sec 001", type:"Lecture", days:["Tue","Thu"], start:"11:00", end:"12:30", status:"Open"},{section:"L01", type:"Discussion", days:["Tue"], start:"16:00", end:"17:00", status:"Open"}] }
-    ]
-  }
-};
 const days = ["Mon","Tue","Wed","Thu","Fri"], hourStart = 8, hourEnd = 18, slotsPerHour = 2;
 const dayAliases = { m:"Mon", mon:"Mon", monday:"Mon", t:"Tue", tu:"Tue", tue:"Tue", tues:"Tue", tuesday:"Tue", w:"Wed", wed:"Wed", wednesday:"Wed", r:"Thu", th:"Thu", thu:"Thu", thur:"Thu", thurs:"Thu", thursday:"Thu", f:"Fri", fri:"Fri", friday:"Fri" };
-const PLANNER_STORAGE_KEY = "ubc-course-finder-planner", PLANNER_RECOVERY_STORAGE_KEY = "ubc-course-finder-planner-recovery", PLANNER_SCHEMA_VERSION = 5, MAX_PLANNER_IMPORT_BYTES = 1_000_000, MAX_PLANNER_RECORDS = 1_000, MAX_SCHEDULE_PLANS = 4, VALID_TERMS = new Set(["s1", "s2", "t1", "t2"]), VALID_SCHEDULE_STATUSES = new Set(["reference", "needs-recheck", "confirmed"]), VALID_TRANSFER_STATUSES = new Set(["unconfirmed", "confirmed"]), VALID_TRANSFER_APPLICATIONS = new Set(["general", "program", "elective"]);
+const PLANNER_STORAGE_KEY = "ubc-course-finder-planner", PLANNER_RECOVERY_STORAGE_KEY = "ubc-course-finder-planner-recovery", PLANNER_DISK_STORAGE_ENDPOINT = "/api/schedule", PLANNER_SCHEMA_VERSION = 5, MAX_PLANNER_IMPORT_BYTES = 1_000_000, MAX_PLANNER_RECORDS = 1_000, MAX_SCHEDULE_PLANS = 4, VALID_TERMS = new Set(["s1", "s2", "t1", "t2"]), VALID_SCHEDULE_STATUSES = new Set(["reference", "needs-recheck", "confirmed"]), VALID_TRANSFER_STATUSES = new Set(["unconfirmed", "confirmed"]), VALID_TRANSFER_APPLICATIONS = new Set(["general", "program", "elective"]);
 function normalizeMeetingDays(values) {
   const sourceValues = Array.isArray(values) ? values : [values];
   return [...new Set(sourceValues.flatMap(value => String(value || "").toLowerCase().split(/[\s,;/]+/).map(token => dayAliases[token.replace(".", "")]).filter(Boolean)))];
@@ -40,13 +19,6 @@ function validComponent(value) {
 function normalizedComponent(value) {
   return { section: String(value.section), type: String(value.type), days: normalizeMeetingDays(value.days), start: String(value.start || ""), end: String(value.end || ""), status: String(value.status || "Not listed"), delivery: String(value.delivery || "In person") };
 }
-function seedCalendarEntries() {
-  return Object.entries(terms).flatMap(([term, data]) => data.courses.map((course, index) => ({
-    id: `seed-2027-${term}-${index}`, period: { sessionYear: 2027, term },
-    course: { canonicalCode: canonicalCourseCode(course.code), code: course.code, title: course.title, campus: "vancouver", sourceCourseId: null, credits: 3 },
-    selectedSections: course.components.map(normalizedComponent), sourceFetchedAt: null, scheduleStatus: "reference", origin: "seeded", createdAt: "2026-09-20T00:00:00.000Z"
-  })));
-}
 function periodStorageKey(period) { return `${Number(period.sessionYear)}:${period.term}`; }
 function planName(index) { return `Plan ${String.fromCharCode(65 + index)}`; }
 function planRecord(entries = [], index = 0) { return { id: `plan-${entryId()}`, name: planName(index), entries, createdAt: isoNow() }; }
@@ -60,8 +32,7 @@ function plansFromEntries(entries) {
   return { plansByPeriod, activePlanIds };
 }
 function defaultPlannerStore() {
-  const seededPlans = plansFromEntries(seedCalendarEntries());
-  return { version: PLANNER_SCHEMA_VERSION, profile: { program: "", specialization: "", specializationName: "", campus: "", programYear: "" }, completedCourses: [], transferCredits: [], equivalencyRules: [], degreeAudit: null, calendar: { selectedPeriod: { sessionYear: Math.max(currentYear, 2027), term: "t1" }, ...seededPlans }, preferences: { deliveryMode: "in-person", campus: "" }, updatedAt: isoNow() };
+  return { version: PLANNER_SCHEMA_VERSION, profile: { program: "", specialization: "", specializationName: "", campus: "", programYear: "" }, completedCourses: [], transferCredits: [], equivalencyRules: [], degreeAudit: null, calendar: { selectedPeriod: { sessionYear: Math.max(currentYear, 2027), term: "t1" }, plansByPeriod: {}, activePlanIds: {} }, preferences: { deliveryMode: "in-person", campus: "" }, updatedAt: isoNow() };
 }
 function normalizedEntry(value) {
   if (!value || typeof value !== "object" || !value.course || !validComponent(value.selectedSections?.[0])) return null;
@@ -160,16 +131,20 @@ function rawScheduleEntryCount(value) {
   return Object.values(calendarData.coursesByPeriod || {}).reduce((count, courses) => count + (Array.isArray(courses) ? courses.length : 0), 0);
 }
 function loadPlannerStore() {
-  const primaryRaw = readPlannerSnapshot(PLANNER_STORAGE_KEY), recoveryRaw = readPlannerSnapshot(PLANNER_RECOVERY_STORAGE_KEY);
-  const primary = primaryRaw ? validatePlannerStore(primaryRaw) : null, recovery = recoveryRaw ? validatePlannerStore(recoveryRaw) : null;
-  // Prefer the recovery copy only when a non-empty saved calendar could not be
-  // normalized from the primary record. An intentionally cleared calendar stays clear.
-  if (primary && (!rawScheduleEntryCount(primaryRaw) || savedPlanEntryCount(primary))) return primary;
-  if (recovery && savedPlanEntryCount(recovery)) return recovery;
-  return primary || recovery || defaultPlannerStore();
+  // Disk storage is the source of truth. Start empty and hydrate from the
+  // local server after the page is ready, rather than restoring old samples.
+  return defaultPlannerStore();
 }
 let plannerStore = loadPlannerStore();
 const calendar = document.querySelector("#calendar"), details = document.querySelector("#details"), unscheduled = document.querySelector("#unscheduled"), calendarYear = document.querySelector("#calendar-year"), calendarTerm = document.querySelector("#calendar-term"), termLabel = document.querySelector("#term-label"), schedulePlanSelect = document.querySelector("#schedule-plan"), newSchedulePlanButton = document.querySelector("#new-schedule-plan"), duplicateSchedulePlanButton = document.querySelector("#duplicate-schedule-plan"), removeSchedulePlanButton = document.querySelector("#remove-schedule-plan"), addScheduleScenarioButton = document.querySelector("#add-schedule-scenario"), scheduleComparison = document.querySelector("#schedule-comparison"), calendarStorageStatus = document.querySelector("#calendar-storage-status"), completedCoursesPanel = document.querySelector("#completed-courses"), plannedCoursesPanel = document.querySelector("#planned-courses"), transferCreditsPanel = document.querySelector("#transfer-credits"), transferCreditForm = document.querySelector("#transfer-credit-form"), degreeAuditPanel = document.querySelector("#degree-audit"), registrationReadinessPanel = document.querySelector("#registration-readiness"), refreshRegistrationReadinessButton = document.querySelector("#refresh-registration-readiness"), refreshDegreeAuditButton = document.querySelector("#refresh-degree-audit"), clearPlannerButton = document.querySelector("#clear-planner"), clearPlannerDialog = document.querySelector("#clear-planner-dialog"), cancelClearPlannerButton = document.querySelector("#cancel-clear-planner"), confirmClearPlannerButton = document.querySelector("#confirm-clear-planner"), removeTakenDialog = document.querySelector("#remove-taken-dialog"), removeTakenDescription = document.querySelector("#remove-taken-description"), cancelRemoveTakenButton = document.querySelector("#cancel-remove-taken"), confirmRemoveTakenButton = document.querySelector("#confirm-remove-taken"), exportPlannerButton = document.querySelector("#export-planner"), importPlannerButton = document.querySelector("#import-planner"), importPlannerFile = document.querySelector("#import-planner-file");
+function arrangeSidebarColumns() {
+  const sidebar = document.querySelector(".sidebar"), selectedCard = details.closest(".detail-card"), scenarioCard = scheduleComparison.closest(".detail-card"), calendarCard = plannedCoursesPanel.closest(".detail-card"), transferCard = transferCreditsPanel.closest(".detail-card"), completedCard = completedCoursesPanel.closest(".detail-card"), degreeCard = degreeAuditPanel.closest(".detail-card"), readinessCard = registrationReadinessPanel.closest(".detail-card"), sourceCard = sidebar?.querySelector(".source-card");
+  if (!sidebar || !selectedCard || !scenarioCard || !calendarCard || !transferCard || !completedCard || !degreeCard || !readinessCard || !sourceCard) return;
+  const column = (...cards) => { const element = document.createElement("div"); element.className = "sidebar-column"; cards.forEach(card => element.append(card)); return element; };
+  sidebar.replaceChildren(column(selectedCard, sourceCard), column(scenarioCard, readinessCard), column(calendarCard, transferCard), column(completedCard, degreeCard));
+}
+arrangeSidebarColumns();
+let diskWriteQueue = Promise.resolve();
 function persistPlannerStore(message = "Saved in this browser.") {
   plannerStore.updatedAt = isoNow();
   try {
@@ -178,9 +153,14 @@ function persistPlannerStore(message = "Saved in this browser.") {
     // silently remove Plan B–D or the courses stored in any scenario.
     localStorage.setItem(PLANNER_RECOVERY_STORAGE_KEY, snapshot);
     localStorage.setItem(PLANNER_STORAGE_KEY, snapshot);
-    if (calendarStorageStatus) calendarStorageStatus.textContent = message;
+    if (calendarStorageStatus) calendarStorageStatus.textContent = "Saving to ubcschedule.json…";
+    diskWriteQueue = diskWriteQueue.catch(() => undefined).then(async () => {
+      const response = await fetch(PLANNER_DISK_STORAGE_ENDPOINT, { method: "PUT", headers: { "Content-Type": "application/json" }, body: snapshot });
+      if (!response.ok) throw new Error("Could not save the local schedule file.");
+      if (calendarStorageStatus) calendarStorageStatus.textContent = `${message} Saved to ubcschedule.json.`;
+    }).catch(() => { if (calendarStorageStatus) calendarStorageStatus.textContent = "Could not save ubcschedule.json. Keep this local server running and try again."; });
   }
-  catch { if (calendarStorageStatus) calendarStorageStatus.textContent = "Browser storage is unavailable; changes will be lost when this page closes."; }
+  catch { if (calendarStorageStatus) calendarStorageStatus.textContent = "Browser storage is unavailable; changes could not be queued for ubcschedule.json."; }
 }
 function exportPlannerData() {
   const exportedAt = isoNow(), data = { ...plannerStore, exportedAt };
@@ -254,29 +234,25 @@ function periodLabel(period) {
   return `Winter Term 1 · September–December ${year}`;
 }
 const periodKey = (year = activeYear, term = activeTerm) => `${year}:${term}`;
-function plansForPeriod(year = activeYear, term = activeTerm) {
+function plansForPeriod(year = activeYear, term = activeTerm, create = false) {
   const key = periodKey(year, term);
-  if (!plannerStore.calendar.plansByPeriod[key]) {
-    const plan = planRecord([], 0);
-    plannerStore.calendar.plansByPeriod[key] = [plan];
-    plannerStore.calendar.activePlanIds[key] = plan.id;
-  }
-  return plannerStore.calendar.plansByPeriod[key];
+  if (!plannerStore.calendar.plansByPeriod[key] && create) plannerStore.calendar.plansByPeriod[key] = [];
+  return plannerStore.calendar.plansByPeriod[key] || [];
 }
 function activePlanForPeriod(year = activeYear, term = activeTerm) {
   const key = periodKey(year, term), plans = plansForPeriod(year, term), selectedId = plannerStore.calendar.activePlanIds[key];
   const plan = plans.find(candidate => candidate.id === selectedId) || plans[0];
-  plannerStore.calendar.activePlanIds[key] = plan.id;
+  if (plan) plannerStore.calendar.activePlanIds[key] = plan.id;
   return plan;
 }
-function activePlanEntries(year = activeYear, term = activeTerm) { return activePlanForPeriod(year, term).entries; }
+function activePlanEntries(year = activeYear, term = activeTerm) { return activePlanForPeriod(year, term)?.entries || []; }
 function allSelectedPlanEntries() {
   return Object.keys(plannerStore.calendar.plansByPeriod).flatMap(key => {
-    const [year, term] = key.split(":"); return activePlanForPeriod(Number(year), term).entries;
+    const [year, term] = key.split(":"), plan = activePlanForPeriod(Number(year), term); return plan ? plan.entries : [];
   });
 }
 function scenarioPlanCount() { return plansForPeriod().length; }
-function scenarioLabel(plan = activePlanForPeriod()) { return `${plan.name} · ${calendarPeriodLabel()}`; }
+function scenarioLabel(plan = activePlanForPeriod()) { return plan ? `${plan.name} · ${calendarPeriodLabel()}` : calendarPeriodLabel(); }
 function classForEntry(id) {
   const hash = [...id].reduce((total, character) => (total * 31 + character.charCodeAt(0)) >>> 0, 0);
   return coursePalette[hash % coursePalette.length];
@@ -351,11 +327,12 @@ function planMetrics(plan) {
 function gapLabel(minutes) { return minutes ? `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m` : "None"; }
 function renderScenarioControls() {
   const plans = plansForPeriod(), active = activePlanForPeriod();
-  schedulePlanSelect.innerHTML = plans.map(plan => `<option value="${plan.id}">${plan.name}${plan.id === active.id ? " (active)" : ""}</option>`).join("");
-  schedulePlanSelect.value = active.id;
+  schedulePlanSelect.innerHTML = plans.length ? plans.map(plan => `<option value="${plan.id}">${plan.name}${plan.id === active?.id ? " (active)" : ""}</option>`).join("") : '<option value="">No saved plans</option>';
+  schedulePlanSelect.disabled = !plans.length;
+  if (active) schedulePlanSelect.value = active.id;
   newSchedulePlanButton.disabled = plans.length >= MAX_SCHEDULE_PLANS;
   addScheduleScenarioButton.disabled = plans.length >= MAX_SCHEDULE_PLANS;
-  duplicateSchedulePlanButton.disabled = plans.length >= MAX_SCHEDULE_PLANS;
+  duplicateSchedulePlanButton.disabled = !plans.length || plans.length >= MAX_SCHEDULE_PLANS;
   removeSchedulePlanButton.disabled = plans.length <= 1;
   const fragment = document.createDocumentFragment();
   plans.forEach(plan => {
@@ -370,11 +347,12 @@ function renderScenarioControls() {
     remove.addEventListener("click", () => removeSchedulePlan(plan.id));
     row.append(select, remove); fragment.append(row);
   });
+  if (!plans.length) { const message = document.createElement("p"); message.textContent = "No schedule scenarios yet. Choose New plan to begin."; fragment.append(message); }
   scheduleComparison.replaceChildren(fragment);
 }
 function clonePlanEntry(entry) { return { ...entry, id: entryId(), period: { ...entry.period }, course: { ...entry.course }, selectedSections: entry.selectedSections.map(component => ({ ...component, days: [...component.days] })), createdAt: isoNow() }; }
 function createSchedulePlan(duplicate = false, direct = false) {
-  const plans = plansForPeriod();
+  const plans = plansForPeriod(activeYear, activeTerm, true);
   if (plans.length >= MAX_SCHEDULE_PLANS) { calendarStorageStatus.textContent = `A term can have up to ${MAX_SCHEDULE_PLANS} saved plans.`; return; }
   const sourcePlan = activePlanForPeriod();
   const defaultName = planName(plans.length);
@@ -382,7 +360,7 @@ function createSchedulePlan(duplicate = false, direct = false) {
   if (requestedName === null) return;
   const name = boundedText(requestedName, 40) || defaultName;
   if (plans.some(plan => plan.name.toLowerCase() === name.toLowerCase())) { calendarStorageStatus.textContent = "Choose a different plan name for this term."; return; }
-  const plan = { ...planRecord(duplicate ? sourcePlan.entries.map(clonePlanEntry) : [], plans.length), name };
+  const plan = { ...planRecord(duplicate && sourcePlan ? sourcePlan.entries.map(clonePlanEntry) : [], plans.length), name };
   plans.push(plan); plannerStore.calendar.activePlanIds[periodKey()] = plan.id;
   persistPlannerStore(`${plan.name} was created for ${calendarPeriodLabel()}.`); resetDetails(); renderCalendar(); renderDegreeAudit();
 }
@@ -392,8 +370,8 @@ function activateSchedulePlan(planId) {
   plannerStore.calendar.activePlanIds[periodKey()] = plan.id;
   persistPlannerStore(`${plan.name} selected for ${calendarPeriodLabel()}.`); resetDetails(); renderCalendar(); renderDegreeAudit();
 }
-function removeSchedulePlan(planId = activePlanForPeriod().id) {
-  const plans = plansForPeriod(), plan = plans.find(candidate => candidate.id === planId), active = activePlanForPeriod();
+function removeSchedulePlan(planId = "") {
+  const plans = plansForPeriod(), active = activePlanForPeriod(), plan = plans.find(candidate => candidate.id === (planId || active?.id));
   if (!plan || plans.length <= 1 || !window.confirm(`Remove ${plan.name} for ${calendarPeriodLabel()}? Its courses will be deleted from this scenario only.`)) return;
   const removedIndex = plans.findIndex(candidate => candidate.id === plan.id), remainingPlans = plans.filter(candidate => candidate.id !== plan.id);
   plannerStore.calendar.plansByPeriod[periodKey()] = remainingPlans;
@@ -849,9 +827,11 @@ function refreshAddOptions(preferredCourse) {
   populateAddPlans();
 }
 function populateAddPlans() {
-  const year = Number(addCourseYear.value), term = addCourseTerm.value, plans = plansForPeriod(year, term), activeId = activePlanForPeriod(year, term).id;
+  const year = Number(addCourseYear.value), term = addCourseTerm.value, plans = plansForPeriod(year, term, true);
+  if (!plans.length) { const plan = planRecord([], 0); plans.push(plan); plannerStore.calendar.activePlanIds[periodKey(year, term)] = plan.id; }
+  const activeId = activePlanForPeriod(year, term)?.id;
   addCoursePlan.innerHTML = plans.map(plan => `<option value="${plan.id}">${plan.name}${plan.id === activeId ? " (active)" : ""}</option>`).join("");
-  addCoursePlan.value = activeId;
+  if (activeId) addCoursePlan.value = activeId;
 }
 function openAddCourseDialog(course, courses) {
   addCourseVariants = courses.filter(item => item.code === course.code && item.title === course.title);
@@ -868,7 +848,7 @@ function addCourseToSchedule(event) {
   event.preventDefault();
   const course = addCourseVariants[Number(addCourseVersion.value)], selectedSections = selectedAddComponents(course);
   if (!selectedSections.length || !courseCanBeScheduled(course)) return;
-  const year = Number(addCourseYear.value), term = addCourseTerm.value, plan = plansForPeriod(year, term).find(candidate => candidate.id === addCoursePlan.value) || activePlanForPeriod(year, term);
+  const year = Number(addCourseYear.value), term = addCourseTerm.value, plan = plansForPeriod(year, term, true).find(candidate => candidate.id === addCoursePlan.value) || activePlanForPeriod(year, term);
   const components = selectedSections.map(section => ({ section: section.section, type: section.component, days: normalizeMeetingDays(section.days), start: secondsToTime(section.start), end: secondsToTime(section.end), status: section.status, delivery: section.delivery }));
   const campus = String(course.campus || "Vancouver").toLowerCase().includes("okanagan") ? "okanagan" : "vancouver", canonicalCode = canonicalCourseCode(course.code, campus);
   let entry = plan.entries.find(item => item.course.canonicalCode === canonicalCode && item.course.campus === campus);
@@ -1051,11 +1031,32 @@ searchForm.addEventListener("submit", async event => {
   await loadSearchPage(1);
   if (advancedOpen) loadDegreeAudit();
 });
+function renderPlannerStore() {
+  activeYear = plannerStore.calendar.selectedPeriod.sessionYear;
+  activeTerm = plannerStore.calendar.selectedPeriod.term;
+  calendarYear.value = String(activeYear);
+  calendarTerm.value = activeTerm;
+  resetDetails();
+  renderCompletedCourses();
+  renderTransferCredits();
+  renderDegreeAudit();
+  renderCalendar();
+}
+async function hydratePlannerFromDisk() {
+  try {
+    const response = await fetch(PLANNER_DISK_STORAGE_ENDPOINT, { cache: "no-store" });
+    if (!response.ok) throw new Error("Could not load the local schedule file.");
+    plannerStore = validatePlannerStore(await response.json());
+    renderPlannerStore();
+    if (calendarStorageStatus) calendarStorageStatus.textContent = "Loaded ubcschedule.json.";
+  }
+  catch {
+    renderPlannerStore();
+    if (calendarStorageStatus) calendarStorageStatus.textContent = "Could not load ubcschedule.json. Start the local server and reload to restore saved data.";
+  }
+}
 setAdvanced(false);
-renderCompletedCourses();
-renderTransferCredits();
-renderDegreeAudit();
-renderCalendar();
+hydratePlannerFromDisk();
 refreshDegreeAuditButton.addEventListener("click", loadDegreeAudit);
 refreshRegistrationReadinessButton.addEventListener("click", refreshRegistrationReadiness);
 clearPlannerButton.addEventListener("click", () => clearPlannerDialog.showModal());

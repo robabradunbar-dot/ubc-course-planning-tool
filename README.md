@@ -14,6 +14,6 @@ Subject names and shorthand are resolved from Course Search's current official s
 
 The source panel links the official [Vancouver Faculties & Schools directory](https://www.ubc.ca/our-campuses/vancouver/directories/faculties-schools.html) and [Okanagan Faculties & Schools directory](https://ok.ubc.ca/academics/faculties-and-schools/). Their campus scope is paired with the corresponding official Academic Calendar program list to populate the campus-specific selectors.
 
-## Browser planner storage
+## Local schedule storage
 
-The calendar is saved locally in the browser under `ubc-course-finder-planner`; it is not sent to the server or shared with other users. The versioned record stores a selected planning period, individually identified calendar entries, their selected lecture/discussion sections, source timestamps, reference status, completed-course attempts, and search preferences. It validates and migrates older calendar data when possible, ignores malformed data safely, and synchronizes the latest valid state between open tabs. Clearing browser site data clears this local planner record.
+The planner begins with no courses and no schedule scenarios. Its source of truth is `ubcschedule.json` beside `server.py`: the local server loads it when the page opens and atomically rewrites it whenever planner data changes. The file uses the same versioned JSON structure as an export and includes the selected planning period, scenarios, course components, completed-course attempts, transfer credits, degree-audit state, and search preferences. It stays on this computer, is excluded from Git, and is never sent to UBC or GitHub. Browser storage is only a short-term recovery cache.
