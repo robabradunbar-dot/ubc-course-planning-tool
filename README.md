@@ -2,13 +2,16 @@
 
 Local course-planning dashboard. It distinguishes lectures from discussion components and uses public UBC Course Search data as a planning reference. A basic search spans the public catalogue; Advanced Search begins with campus, then loads only that campus's undergraduate faculties, schools, programs, and specializations. BIE remains available as one supported Vancouver specialization. “Undecided” performs a faculty-level search without claiming a specialization requirement.
 
-Run it locally from this directory:
+## Start from the terminal
+
+Open Terminal and run:
 
 ```bash
+cd "/Users/robertabra-dunbar/UBC Course Planning Tool"
 python3 server.py
 ```
 
-Then open [http://127.0.0.1:8000](http://127.0.0.1:8000). The course finder performs read-only requests to UBC's public Course Search through the local server; no credentials are stored. UBC Workday is linked as the official authenticated source, but cannot be fetched by the site without a user-authenticated integration.
+Then open [http://127.0.0.1:8000](http://127.0.0.1:8000). Leave that Terminal window open while using the app; press `Control-C` in it to stop the server. The course finder performs read-only requests to UBC's public Course Search through the local server; no credentials are stored. UBC Workday is linked as the official authenticated source, but cannot be fetched by the site without a user-authenticated integration.
 
 ## Docker
 
