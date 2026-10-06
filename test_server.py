@@ -539,6 +539,25 @@ class CourseSearchParameterTests(unittest.TestCase):
         self.assertIn("URL.createObjectURL(blob)", app)
         self.assertIn("ubc-course-planning-tool-${exportedAt.slice(0, 10)}.json", app)
 
+    def test_save_and_restore_navigation_menu_contains_the_existing_planner_actions(self):
+        page = Path(__file__).with_name("index.html").read_text()
+        styles = Path(__file__).with_name("styles.css").read_text()
+        self.assertIn('<header class="site-header">', page)
+        self.assertIn('<nav class="site-nav" aria-label="Planner navigation">', page)
+        self.assertIn('<a class="home-link" href="#top">Home</a>', page)
+        self.assertIn('<details class="save-restore-menu">', page)
+        self.assertIn('<summary>Save and Restore</summary>', page)
+        menu_start = page.index('<details class="save-restore-menu">')
+        menu_end = page.index('</details>', menu_start)
+        menu = page[menu_start:menu_end]
+        self.assertIn('id="export-planner"', menu)
+        self.assertIn('id="import-planner"', menu)
+        self.assertIn('id="restore-planner-backup"', menu)
+        self.assertIn('id="import-planner-file"', menu)
+        self.assertIn(".save-restore-menu[open] summary", styles)
+        self.assertIn(".home-link:hover", styles)
+        self.assertIn(".planner-data-actions { position:absolute;", styles)
+
     def test_planner_json_import_uses_a_file_picker_and_validates_before_replacing_data(self):
         page = Path(__file__).with_name("index.html").read_text()
         app = Path(__file__).with_name("app.js").read_text()
