@@ -331,12 +331,13 @@ class CourseSearchParameterTests(unittest.TestCase):
         self.assertIn(".scenario-select:hover", styles)
         self.assertIn(".scenario-remove:hover:not(:disabled)", styles)
 
-    def test_sidebar_cards_are_grouped_into_independent_columns_to_avoid_empty_grid_rows(self):
-        app = Path(__file__).with_name("app.js").read_text()
-        self.assertIn("function arrangeSidebarColumns()", app)
-        self.assertIn("column(selectedCard, sourceCard)", app)
-        self.assertIn("column(scenarioCard, readinessCard)", app)
-        self.assertIn("column(calendarCard, transferCard), column(completedCard, degreeCard)", app)
+    def test_calendar_sidebar_contains_only_calendar_tools(self):
+        page = Path(__file__).with_name("index.html").read_text()
+        sidebar = page[page.index('<aside class="sidebar">'):page.index('</aside>')]
+        for tool in ('id="details"', 'id="schedule-comparison"', 'id="planned-courses"', 'id="completed-courses"'):
+            self.assertIn(tool, sidebar)
+        for tool in ('id="registration-readiness"', 'id="transfer-credits"', 'id="degree-audit"', 'class="source-card"'):
+            self.assertNotIn(tool, sidebar)
 
     def test_new_planners_start_without_seed_courses_or_scenarios(self):
         app = Path(__file__).with_name("app.js").read_text()
@@ -393,7 +394,7 @@ class CourseSearchParameterTests(unittest.TestCase):
         self.assertIn('<section class="detail-card" aria-labelledby="transfer-credits-title">', page)
         self.assertIn('<section class="detail-card" aria-labelledby="completed-courses-title">', page)
         self.assertLess(page.index('id="planned-courses"'), page.index('id="transfer-credits"'))
-        self.assertLess(page.index('id="transfer-credits"'), page.index('id="completed-courses"'))
+        self.assertLess(page.index('id="completed-courses"'), page.index('id="transfer-credits"'))
 
     def test_registration_readiness_surfaces_local_and_workday_recheck_checks(self):
         page = Path(__file__).with_name("index.html").read_text()
@@ -544,7 +545,7 @@ class CourseSearchParameterTests(unittest.TestCase):
         styles = Path(__file__).with_name("styles.css").read_text()
         self.assertIn('<header class="site-header">', page)
         self.assertIn('<nav class="site-nav" aria-label="Planner navigation">', page)
-        self.assertIn('<a class="home-link" href="#top">Home</a>', page)
+        self.assertIn('<a class="home-link" href="#home" data-view="home" aria-current="page">Home</a>', page)
         self.assertIn('<details class="save-restore-menu">', page)
         self.assertIn('<summary>Save and Restore</summary>', page)
         menu_start = page.index('<details class="save-restore-menu">')

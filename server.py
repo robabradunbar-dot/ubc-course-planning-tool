@@ -95,7 +95,83 @@ PROGRAMS = {
 }
 BIE_CALENDAR_URL = "https://vancouver.calendar.ubc.ca/faculties-colleges-and-schools/vancouver-school-economics/bachelor-international-economics"
 TRANSFER_CREDITS_URL = "https://students.ubc.ca/enrolment/registration/transfer-credits/"
+FIRST_YEAR_CREDIT_URLS = {
+    "vancouver": "https://you.ubc.ca/applying-ubc/applied/first-year-credit/",
+    "okanagan": "https://you.ubc.ca/applying-ubc/applied/first-year-credit-ok/",
+}
 RULES_DATA_VERSION = "calendar-parser-2026.09.25"
+
+def parse_transfer_tables(html):
+    """Read subject/score/award rows without conflating exemptions with credit."""
+    headings = {"Advanced Placement": "AP", "British-patterned education": "A-level", "International Baccalaureate": "IB"}
+    tables = {key: [] for key in headings.values()}
+    for heading, section in re.findall(r"<h2[^>]*>(.*?)</h2>(.*?)(?=<h2\b|$)", html, re.S | re.I):
+        source = headings.get(text(heading))
+        if not source:
+            continue
+        table = re.search(r"<table\b[^>]*>(.*?)</table>", section, re.S | re.I)
+        if not table:
+            continue
+        seen = set()
+        for row in re.findall(r"<tr\b[^>]*>(.*?)</tr>", table.group(1), re.S | re.I):
+            cells = [text(cell) for cell in re.findall(r"<t[dh]\b[^>]*>(.*?)</t[dh]>", row, re.S | re.I)]
+            if len(cells) != (3 if source == "IB" else 2) or cells[0].lower() == "high school subject" or cells[0] in seen:
+                continue
+            seen.add(cells[0])
+            minimum = cells[1] if source == "IB" else "4" if source == "AP" else "A or B"
+            tables[source].append({"subject": cells[0], "minimumScore": minimum, "awardText": cells[-1]})
+    if not all(tables.values()):
+        raise ValueError("The published transfer-credit tables could not be read.")
+    return tables
+
+@lru_cache(maxsize=2)
+def transfer_credit_tables(campus):
+    if campus not in FIRST_YEAR_CREDIT_URLS:
+        raise ValueError("Choose a valid campus.")
+    return parse_transfer_tables(get(FIRST_YEAR_CREDIT_URLS[campus]).decode("utf-8", "replace"))
+
+def evaluate_transfer_credit(rule, source, campus, score, program="", specialization="", ib_diploma=""):
+    """Evaluate one published row; conditional awards remain suggestions."""
+    score = str(score).strip().upper()
+    minimum, published = rule["minimumScore"], rule["awardText"]
+    result = {"subject": rule["subject"], "score": score, "minimumScore": minimum, "publishedRule": published, "awards": [], "credits": None, "outcome": "review", "sourceUrl": FIRST_YEAR_CREDIT_URLS[campus], "checkedAt": datetime.now(timezone.utc).isoformat(), "message": ""}
+    letter_ib = source == "IB" and minimum == "A or B"
+    allowed = ["A*", "A", "B", "C", "D", "E", "U"] if source == "A-level" else list("ABCDE") if letter_ib else [str(i) for i in range(1, 6 if source == "AP" else 8)]
+    if score not in allowed:
+        raise ValueError("Choose a valid score for this exam.")
+    if source == "IB" and ib_diploma != "yes":
+        result["message"] = "These published IB rules describe diploma holders. Individual-course credit needs assessment; use manual entry for an existing award."
+        return result
+    if re.search(r"\bNo credit\b", published, re.I):
+        result.update(outcome="no-credit", credits=0, message="UBC lists no credit for this exam at the selected campus.")
+        return result
+    if source == "A-level" or letter_ib:
+        qualifies = score in ("A*", "A", "B") if source == "A-level" else score in ("A", "B")
+    elif minimum.isdigit():
+        qualifies = int(score) >= int(minimum)
+    else:
+        result["message"] = "The published score condition needs individual review."
+        return result
+    if not qualifies:
+        result.update(outcome="below-minimum", credits=0, message=f"This score does not meet the published minimum of {minimum}.")
+        return result
+    primary = re.split(r"\bWhen\b|,?\s*with exemption|\bStudents entering\b|\bWith a minimum\b|\bExempt\b", published, maxsplit=1, flags=re.I)[0]
+    if "; or" in primary and "Bachelor of International Economics" in primary:
+        if not program:
+            result["message"] = "This award depends on your degree. Choose your program in Degree Audit, then try again."
+            return result
+        regular, bie = primary.split("; or", 1)
+        primary = bie if program == "bie" or specialization == "bie" else regular
+    higher_score = re.search(r"With a minimum grade of (\d+), credit will be granted as (.+)", published, re.I)
+    if higher_score and score.isdigit() and int(score) >= int(higher_score.group(1)):
+        primary = higher_score.group(2)
+    for code, credits in re.findall(r"\b([A-Z&]{2,10}_[VO]\s+(?:\d{3}[A-Z]?|\d(?:st|nd|rd|th)(?:-year level)?))\s*\((\d+(?:\.\d+)?)\)", primary):
+        result["awards"].append({"code": code, "credits": float(credits), "kind": "course" if re.search(r"_[VO]\s+\d{3}", code) else "general"})
+    if not result["awards"]:
+        result["message"] = "The published award could not be safely interpreted. Use manual entry for your assessed credit."
+        return result
+    result.update(outcome="suggested", credits=sum(award["credits"] for award in result["awards"]), message="Suggested from UBC’s published table. Save as unconfirmed until the award is on your academic record. Exemptions and program conditions are shown below.")
+    return result
 
 def terms_to_search(term):
     """Expand automatic term selection without making an unspecified course Term 1 only."""
@@ -547,46 +623,84 @@ def catalog_fallback_for_bare_code(courses, scope, requested_number, requested_p
         return None
     return [{**course, "catalogFallback": True} for course in courses]
 
+def parse_catalog_cards(page):
+    cards = re.findall(r"<article class=\"relative shadow ubc-card.*?</article>", page, re.S)
+    records = []
+    for card in cards:
+        code_match = re.search(r"Course Code:\s*([^<]+)", card)
+        id_match = re.search(r'data-course-id="([^"]+)"', card)
+        title_match = re.search(r'field--name-title[^>]*>(.*?)</span>', card, re.S)
+        # The result card includes Campus, Subject, and Credits as nested
+        # paragraphs. The official catalogue description is the paragraph
+        # immediately after that metadata block and before its sections.
+        description_match = re.search(r'</div>\s*<p[^>]*>\s*(.*?)\s*</p>\s*<div\s+class="course-sections-root"', card, re.S)
+        if code_match and id_match and title_match:
+            metadata = text(card)
+            credits_match = re.search(r'\bCredits?\s*:?\s*(\d+(?:\.\d+)?)\b', metadata, re.I)
+            records.append({
+                "code": text(code_match.group(1)),
+                "id": id_match.group(1),
+                "title": text(title_match.group(1)),
+                "description": text(description_match.group(1)) if description_match else "",
+                "credits": float(credits_match.group(1)) if credits_match else None,
+            })
+    return records
+
 def catalog_courses(query, term, campus, resolved_subject=None, limit=None):
     """Fetch every Course Search card matching a query at one campus and term."""
     resolved_subject = resolved_subject if resolved_subject is not None else resolve_subject(query, campus)[0]
     params = build_search_params(query, term, campus, resolved_subject["id"] if resolved_subject else None)
 
-    def parse_cards(page):
-        cards = re.findall(r"<article class=\"relative shadow ubc-card.*?</article>", page, re.S)
-        records = []
-        for card in cards:
-            code_match = re.search(r"Course Code:\s*([^<]+)", card)
-            id_match = re.search(r'data-course-id="([^"]+)"', card)
-            title_match = re.search(r'field--name-title[^>]*>(.*?)</span>', card, re.S)
-            # The result card includes Campus, Subject, and Credits as nested
-            # paragraphs. The official catalogue description is the paragraph
-            # immediately after that metadata block and before its sections.
-            description_match = re.search(r'</div>\s*<p[^>]*>\s*(.*?)\s*</p>\s*<div\s+class="course-sections-root"', card, re.S)
-            if code_match and id_match and title_match:
-                metadata = text(card)
-                credits_match = re.search(r'\bCredits?\s*:?\s*(\d+(?:\.\d+)?)\b', metadata, re.I)
-                records.append({
-                    "code": text(code_match.group(1)),
-                    "id": id_match.group(1),
-                    "title": text(title_match.group(1)),
-                    "description": text(description_match.group(1)) if description_match else "",
-                    "credits": float(credits_match.group(1)) if credits_match else None,
-                })
-        return records
-
     first_page = get(f"{COURSE_SEARCH}?{urlencode({**params, 'page': 0})}").decode("utf-8", "replace")
     count_match = re.search(r"Displaying\s+\d+\s+-\s+\d+\s+of\s+(\d+)\s+courses", first_page)
     total = int(count_match.group(1)) if count_match else 0
-    results = parse_cards(first_page)
+    results = parse_catalog_cards(first_page)
     if limit is None:
         for page_number in range(1, max(1, (total + 9) // 10)):
             page = get(f"{COURSE_SEARCH}?{urlencode({**params, 'page': page_number})}").decode("utf-8", "replace")
-            results.extend(parse_cards(page))
+            results.extend(parse_catalog_cards(page))
     subject_query = None if resolved_subject else requested_subject_query(query)
     if subject_query:
         results = [course for course in results if course_matches_subject_query(course, subject_query)]
     return results[:limit] if limit is not None else results
+
+@lru_cache(maxsize=128)
+def catalog_browse_page(term, campus, page=0):
+    """Fetch one ten-card source page, never the entire catalog."""
+    params = {**build_search_params("", term, campus), "page": page}
+    html = get(f"{COURSE_SEARCH}?{urlencode(params)}").decode("utf-8", "replace")
+    records = parse_catalog_cards(html)
+    count = re.search(r"Displaying\s+\d+\s+-\s+\d+\s+of\s+(\d+)\s+courses", html)
+    if not count and records:
+        raise ValueError("The public catalog total could not be read. Try a course search instead.")
+    return records, int(count.group(1)) if count else 0
+
+def browse_all_courses(page):
+    """Map a nine-course app page onto paginated campus/term catalogs."""
+    searches = [(term, campus) for campus in CAMPUSES for term in TERMS]
+    with ThreadPoolExecutor(max_workers=len(searches)) as executor:
+        first_pages = list(executor.map(lambda pair: catalog_browse_page(pair[0], pair[1], 0), searches))
+    total = sum(count for _, count in first_pages)
+    page_count = max(1, (total + SEARCH_PAGE_SIZE - 1) // SEARCH_PAGE_SIZE)
+    page = min(page, page_count)
+    offset, remaining = (page - 1) * SEARCH_PAGE_SIZE, SEARCH_PAGE_SIZE
+    grouped = []
+    for (term, campus), (_, count) in zip(searches, first_pages):
+        if offset >= count:
+            offset -= count
+            continue
+        while remaining and offset < count:
+            records, _ = catalog_browse_page(term, campus, offset // 10)
+            batch = records[offset % 10:offset % 10 + min(remaining, count - offset)]
+            if not batch:
+                raise ValueError("The public catalog changed while paging. Try again.")
+            grouped.extend((course, term, campus) for course in batch)
+            offset += len(batch)
+            remaining -= len(batch)
+        if not remaining:
+            break
+        offset = 0
+    return grouped, total, page, page_count
 
 def broad_search_courses(query):
     """Return an unconstrained catalog search across both UBC campuses and terms."""
@@ -791,6 +905,30 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/api/transfer-credits":
+            args = parse_qs(parsed.query)
+            campus, source = args.get("campus", [""])[0], args.get("source", [""])[0]
+            if campus not in CAMPUSES or source not in ("AP", "IB", "A-level"):
+                self.send_error(400, "Choose a campus and AP, IB, or A-level.")
+                return
+            try:
+                rows = transfer_credit_tables(campus)[source]
+                subject = args.get("subject", [""])[0]
+                if subject:
+                    rule = next((row for row in rows if row["subject"] == subject), None)
+                    if not rule:
+                        self.send_error(400, "Choose a published exam subject from the suggestions.")
+                        return
+                    payload = evaluate_transfer_credit(rule, source, campus, args.get("score", [""])[0], args.get("program", [""])[0], args.get("specialization", [""])[0], args.get("ibDiploma", [""])[0])
+                else:
+                    payload = {"subjects": rows, "sourceUrl": FIRST_YEAR_CREDIT_URLS[campus]}
+                body = json.dumps(payload).encode()
+                self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+            except ValueError as error:
+                self.send_error(400, str(error))
+            except Exception:
+                self.send_error(502, "Published transfer-credit tables are unavailable. Manual entry is still available.")
+            return
         if parsed.path == "/api/schedule":
             try:
                 schedule, source = load_local_schedule_with_source()
@@ -870,21 +1008,29 @@ class Handler(SimpleHTTPRequestHandler):
         delivery = args.get("delivery", ["in-person"])[0]
         year = args.get("year", [""])[0]
         advanced = args.get("advanced", ["0"])[0] == "1"
+        browse = args.get("browse", ["0"])[0] == "1"
         page_value = args.get("page", ["1"])[0]
-        if not query or (advanced and (not program or not year or campus not in CAMPUSES or delivery not in DELIVERY_MODES)):
+        if (not query and not browse) or (advanced and (not program or not year or campus not in CAMPUSES or delivery not in DELIVERY_MODES)):
             self.send_error(400, "Provide a query. Advanced search also requires a program, year, campus, and delivery mode.")
             return
         try:
             page = int(page_value)
             if page < 1:
                 raise ValueError("Choose a valid result page.")
-            grouped_courses, label, requirements_url, scope_label, subject_suggestions, course_terms, campus, delivery, year = search_candidates(query, term, program, specialization, specialization_name, year, scope, campus, delivery, advanced)
-            page_count = max(1, (len(grouped_courses) + SEARCH_PAGE_SIZE - 1) // SEARCH_PAGE_SIZE)
-            page = min(page, page_count)
-            start = (page - 1) * SEARCH_PAGE_SIZE
-            result = courses_with_sections(grouped_courses[start:start + SEARCH_PAGE_SIZE], delivery)
-            close_courses = courses_with_sections(close_match_groups(subject_suggestions, course_terms, campus)[:SEARCH_PAGE_SIZE], delivery) if advanced and page == 1 and not grouped_courses else []
-            total = len(grouped_courses) or len(close_courses)
+            if browse:
+                grouped_courses, total, page, page_count = browse_all_courses(page)
+                campus, delivery, year, term, advanced = "all", "all", "", "auto", False
+                label, requirements_url, scope_label = "All UBC programs, faculties, and specializations", COURSE_SEARCH, "All catalog courses"
+                subject_suggestions = []
+                result, close_courses = courses_with_sections(grouped_courses, delivery), []
+            else:
+                grouped_courses, label, requirements_url, scope_label, subject_suggestions, course_terms, campus, delivery, year = search_candidates(query, term, program, specialization, specialization_name, year, scope, campus, delivery, advanced)
+                page_count = max(1, (len(grouped_courses) + SEARCH_PAGE_SIZE - 1) // SEARCH_PAGE_SIZE)
+                page = min(page, page_count)
+                start = (page - 1) * SEARCH_PAGE_SIZE
+                result = courses_with_sections(grouped_courses[start:start + SEARCH_PAGE_SIZE], delivery)
+                close_courses = courses_with_sections(close_match_groups(subject_suggestions, course_terms, campus)[:SEARCH_PAGE_SIZE], delivery) if advanced and page == 1 and not grouped_courses else []
+                total = len(grouped_courses) or len(close_courses)
             if close_courses:
                 page_count = 1
             campus_label = "Both campuses" if campus == "all" else CAMPUSES[campus]["label"]

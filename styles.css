@@ -61,3 +61,42 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
   .scenario-controls label,.scenario-controls button { flex:1 1 100%; width:100%; }
   .scenario-controls select { min-width:0; width:100%; }
 }
+
+/* Navigation views share one store, warning, and compact sources footer. */
+[data-page][hidden] { display:none !important; }
+.site-header-inner,.site-nav { flex-wrap:wrap; }
+.site-nav { gap:6px; }
+.home-link[aria-current="page"] { background:#edf5ff; border-color:#b8cde8; color:var(--blue); }
+.tool-page { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px; align-items:start; }
+.audit-page { grid-template-columns:minmax(0,1fr); }
+.audit-filter-help { font-size:.82rem; margin-bottom:14px; }
+.transfer-credit-form [hidden] { display:none !important; }
+.transfer-credit-form .transfer-lookup-status,.transfer-credit-form .transfer-manual-entry { grid-column:1 / -1; }
+.transfer-credit-form .transfer-lookup-status { font-size:.78rem; color:#536177; padding:9px; border-radius:7px; background:#f1f5fb; overflow-wrap:anywhere; }
+.transfer-lookup-status a { display:block; color:var(--blue); margin-top:5px; }
+.transfer-credit-form .transfer-manual-entry { display:flex; align-items:center; gap:7px; }
+.transfer-manual-entry input { width:auto; }
+.transfer-credit-form input[readonly] { background:#f1f4f8; }
+.transfer-credit-form button:disabled { cursor:not-allowed; opacity:.5; }
+.audit-filter-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr)); gap:12px; margin:14px 0 20px; }
+.audit-filter-grid label { display:grid; gap:5px; color:#536177; font-size:.8rem; font-weight:700; }
+.audit-filter-grid select { width:100%; min-width:0; padding:10px 12px; border:1px solid #b9c4d5; border-radius:8px; background:#fff; color:var(--ink); font:inherit; }
+.audit-filter-grid button { align-self:end; justify-self:start; padding:10px 14px; border:1px solid var(--blue); border-radius:8px; background:var(--blue); color:#fff; font:inherit; font-weight:750; cursor:pointer; }
+.audit-filter-grid button:hover { background:#0b448f; }
+.search-form .view-all-courses { justify-self:start; background:#fff; border:1px solid var(--blue); color:var(--blue); }
+.search-form .view-all-courses:hover { background:#edf5ff; }
+.page-jump { display:flex; flex-wrap:wrap; gap:6px; align-items:center; max-width:100%; margin-left:8px; }
+.page-jump label { color:#536177; font-size:.8rem; }
+.page-jump input { width:80px; min-width:0; border:1px solid #8db7e8; border-radius:6px; padding:5px 7px; color:var(--ink); font:inherit; }
+.sources-footer { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr)); gap:8px 20px; margin-top:28px; padding:16px 20px; font-size:.72rem; box-shadow:none; }
+.sources-footer .eyebrow { grid-column:1 / -1; font-size:.66rem; }
+.sources-footer a { display:inline-flex; gap:6px; font-size:.73rem; padding-top:8px; }
+.sources-footer p:not(.eyebrow) { font-size:.7rem; margin:3px 0 7px; }
+@media (max-width:720px) {
+  .site-header-inner { gap:8px; position:relative; }
+  .site-nav { width:100%; }
+  .home-link { font-size:.8rem; padding:7px 8px; }
+  .tool-page { grid-template-columns:minmax(0,1fr); }
+  .save-restore-menu { position:static; }
+  .planner-data-actions { top:calc(100% + 4px); right:14px; min-width:min(210px,85vw); }
+}

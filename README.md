@@ -2,6 +2,12 @@
 
 Local course-planning dashboard. It distinguishes lectures from discussion components and uses public UBC Course Search data as a planning reference. A basic search spans the public catalogue; Advanced Search begins with campus, then loads only that campus's undergraduate faculties, schools, programs, and specializations. BIE remains available as one supported Vancouver specialization. “Undecided” performs a faculty-level search without claiming a specialization requirement.
 
+## Dashboard navigation
+
+Home contains the course finder and **View all courses**, which browses the public catalog across both campuses and winter terms, nine results at a time. Calendar contains the weekly calendar, selected component, schedule scenarios, classes in calendar, and previously taken classes. UBC Ready contains registration readiness and transfer credits. Degree Audit has its own tab. All views share the same saved planner state, planning-data warning, and compact sources footer; switching tabs does not reload or reset your records. Named-course links in the audit and academic record return to Home and search that course.
+
+Degree Audit shares campus, faculty, specialization, year, and course-scope selections with the course finder. Its **Starting term** is a separate saved planning preference, supports winter and summer terms, and does not change course-search filters. Delivery mode remains only in the course finder.
+
 ## Start from the terminal
 
 When you open this project folder in VS Code, the **Start UBC planner server** task starts the server automatically. If VS Code prompts, choose **Allow Automatic Tasks in Folder**. You can also enable it through the Command Palette: **Tasks: Manage Automatic Tasks in Folder**. The task uses `planner-data` for saved schedules and skips startup if its port is already occupied. Stop it with **Tasks: Terminate Task** or Control-C in its dedicated terminal.
@@ -59,5 +65,13 @@ Subject names and shorthand are resolved from Course Search's current official s
 The source panel links the official [Vancouver Faculties & Schools directory](https://www.ubc.ca/our-campuses/vancouver/directories/faculties-schools.html) and [Okanagan Faculties & Schools directory](https://ok.ubc.ca/academics/faculties-and-schools/). Their campus scope is paired with the corresponding official Academic Calendar program list to populate the campus-specific selectors.
 
 ## Local schedule storage
+
+### Exam and transfer credit
+
+In **UBC Ready → Transfer credits**, choose a credit source and campus, type or select the published exam subject, and choose a score. AP scores, IB numeric scores (with HL/SL in the subject), IB Theory of Knowledge letter grades, and A-level letter grades are supported. For IB, also specify whether you completed the diploma. The app reads the [Vancouver](https://you.ubc.ca/applying-ubc/applied/first-year-credit/) or [Okanagan](https://you.ubc.ca/applying-ubc/applied/first-year-credit-ok/) UBC first-year-credit table and fills the suggested equivalents and total credits. General subject credit is kept separate from named courses; exemptions do not count as completed courses. Below-minimum and no-credit outcomes cannot be saved automatically.
+
+Suggestions default to unconfirmed and retain the score, campus, award components, published rule, and source link in exported/saved data. Set **Confirmed UBC credit** only for credit actually awarded. Duplicate records for the same exam are blocked; overlapping named credit needs review before confirmation. Use **Enter an assessed award manually** for an existing assessment that differs from the suggestion. Other exams and post-secondary courses remain manual because they require institution-specific assessment; their scores or grades can also be recorded. The published lists are not exhaustive, so an unlisted subject does not mean it is ineligible.
+
+The application recommendation uses the current campus/program audit: complete exact named-course matches suggest **Program credit**; unmatched awards may suggest **Elective credit** when an exact audit lists elective requirements. Mixed awards, program restrictions, and missing or uncertain rules stay **General credit** for review. The explanation is shown beside the application selector, and a manually chosen application is preserved. These are planning suggestions rather than an official determination of category eligibility.
 
 The planner begins with no courses and no schedule scenarios. Its source of truth is `ubcschedule.json` beside `server.py`: the local server loads it when the page opens and atomically rewrites it whenever planner data changes. Before replacing that file, it saves the prior valid snapshot as `ubcschedulebackup.json`. If the primary file is missing or invalid, the app automatically loads the backup; if neither snapshot can be used, it opens as a new planner. Use **Restore saved backup** to deliberately reinstate the backup. Both files use the same versioned JSON structure as an export and include the selected planning period, scenarios, course components, completed-course attempts, transfer credits, degree-audit state, and search preferences. They stay on this computer, are excluded from Git, and are never sent to UBC or GitHub. Browser storage is only a short-term recovery cache.

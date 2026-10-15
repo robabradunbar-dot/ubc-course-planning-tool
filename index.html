@@ -34,9 +34,12 @@
   <body>
     <header class="site-header">
       <div class="site-header-inner">
-        <a class="site-brand" href="#top" aria-label="UBC Course Planning Tool home">UBC Course Planning Tool</a>
+        <a class="site-brand" href="#home" aria-label="UBC Course Planning Tool home" data-view="home">UBC Course Planning Tool</a>
         <nav class="site-nav" aria-label="Planner navigation">
-          <a class="home-link" href="#top">Home</a>
+          <a class="home-link" href="#home" data-view="home" aria-current="page">Home</a>
+          <a class="home-link" href="#calendar" data-view="calendar">Calendar</a>
+          <a class="home-link" href="#ready" data-view="ready">UBC Ready</a>
+          <a class="home-link" href="#audit" data-view="audit">Degree Audit</a>
           <details class="save-restore-menu">
             <summary>Save and Restore</summary>
             <div class="planner-data-actions">
@@ -62,7 +65,7 @@
         <strong>Planning data, not registration data.</strong> Times and open/closed status come from the public 2026–27 Course Search reference dataset. Reconfirm all details in Workday when 2027–28 opens.
       </section>
 
-      <section class="search-panel" aria-labelledby="search-title">
+      <section id="home-page" data-page="home" class="search-panel" aria-labelledby="search-title">
         <div>
           <p class="eyebrow">Course finder</p>
           <h2 id="search-title">Find a course that fits</h2>
@@ -76,7 +79,7 @@
             <label class="sr-only" for="search-program">Program</label>
             <select id="search-program" aria-label="Program" disabled><option value="" selected disabled>Choose campus first</option></select>
             <label class="sr-only" for="search-specialization">Specialization</label>
-            <select id="search-specialization" aria-label="Arts or Science specialization" hidden disabled><option value="" selected disabled>Choose specialization</option></select>
+            <select id="search-specialization" aria-label="Arts or Science specialization" hidden disabled><option value="" selected disabled>Choose Faculty or school</option></select>
             <label class="sr-only" for="search-year">Year in program</label>
             <select id="search-year" aria-label="Year in program"><option value="" selected disabled>Choose year</option><option value="1">1st year</option><option value="2">2nd year</option><option value="3">3rd year</option><option value="4">4th year</option><option value="5">5th year or later</option></select>
             <label class="sr-only" for="search-scope">Course scope</label>
@@ -89,6 +92,7 @@
           <label class="sr-only" for="search-query">Course request</label>
           <input id="search-query" name="query" placeholder="e.g. ECON 101, 101 (all subjects), or Term 2 philosophy" autocomplete="off" required />
           <button type="submit">Search courses</button>
+          <button id="view-all-courses" class="view-all-courses" type="button">View all courses</button>
         </form>
         <p id="search-summary" class="search-summary">Search the public catalog across both campuses. Open Advanced Search to filter by program, year, campus, delivery mode, or term.</p>
         <nav id="search-pagination" class="search-pagination" aria-label="Course result pages" hidden></nav>
@@ -130,7 +134,7 @@
         <div class="dialog-actions"><button id="cancel-remove-taken" type="button">Never mind</button><button id="confirm-remove-taken" class="confirm-remove-taken" type="button">Yes, remove class</button></div>
       </dialog>
 
-      <section class="workspace">
+      <section id="calendar-page" data-page="calendar" class="workspace" aria-label="Calendar planning tools" hidden>
         <section class="calendar-panel" aria-labelledby="calendar-title">
           <div class="panel-title">
             <div>
@@ -186,21 +190,6 @@
             <div id="planned-courses" class="planned-course-list" aria-live="polite"></div>
           </section>
 
-          <section class="detail-card" aria-labelledby="transfer-credits-title">
-            <p class="eyebrow">Academic record</p>
-            <h2 id="transfer-credits-title">Transfer credits</h2>
-            <div id="transfer-credits" class="transfer-credit-list" aria-live="polite"></div>
-            <form id="transfer-credit-form" class="transfer-credit-form">
-              <label>Credit source<select name="source" required><option value="" selected disabled>Choose source</option><option>AP</option><option>IB</option><option>A-level</option><option>Post-secondary</option><option>Other</option></select></label>
-              <label>Original course or credential<input name="originalCourse" maxlength="120" required placeholder="e.g. IB History HL" /></label>
-              <label>UBC equivalent (optional)<input name="ubcEquivalent" maxlength="32" placeholder="e.g. HIST 101" /></label>
-              <label>Credits<input name="credits" type="number" min="0.5" max="60" step="0.5" required /></label>
-              <label>Application<select name="application"><option value="general">General credit</option><option value="program">Program credit</option><option value="elective">Elective credit</option></select></label>
-              <label>Status<select name="status"><option value="unconfirmed">Unconfirmed</option><option value="confirmed">Confirmed UBC credit</option></select></label>
-              <label class="transfer-credit-notes">Notes (optional)<input name="notes" maxlength="500" placeholder="Assessment note or reference" /></label>
-              <button type="submit">Save transfer credit</button>
-            </form>
-          </section>
 
           <section class="detail-card" aria-labelledby="completed-courses-title">
             <p class="eyebrow">Academic record</p>
@@ -209,41 +198,101 @@
             <button id="clear-planner" class="clear-planner" type="button">Clear all history and calendar</button>
           </section>
 
-          <section class="detail-card" aria-labelledby="degree-audit-title">
-            <p class="eyebrow">Degree progress</p>
-            <h2 id="degree-audit-title">Degree audit</h2>
-            <div id="degree-audit" aria-live="polite"><p>Choose a campus, program, specialization, and year in Advanced Search, then run a course search to begin an audit.</p></div>
-            <div class="degree-audit-actions"><button id="refresh-degree-audit" type="button">Refresh official requirements</button></div>
-          </section>
 
+
+        </aside>
+      </section>
+      <section id="ready-page" data-page="ready" class="tool-page" aria-label="UBC Ready tools" hidden>
           <section class="detail-card" aria-labelledby="registration-readiness-title">
             <p class="eyebrow">Before registration</p>
             <h2 id="registration-readiness-title">Registration readiness</h2>
             <div id="registration-readiness" aria-live="polite"></div>
             <button id="refresh-registration-readiness" class="refresh-readiness" type="button">Refresh published checks</button>
           </section>
-
-          <section class="source-card">
+          <section class="detail-card" aria-labelledby="transfer-credits-title">
+            <p class="eyebrow">Academic record</p>
+            <h2 id="transfer-credits-title">Transfer credits</h2>
+            <div id="transfer-credits" class="transfer-credit-list" aria-live="polite"></div>
+            <form id="transfer-credit-form" class="transfer-credit-form">
+              <label>Credit source<select name="source" required><option value="" selected disabled>Choose source</option><option>AP</option><option>IB</option><option>A-level</option><option>Post-secondary</option><option>Other</option></select></label>
+              <label>Credit campus<select name="campus" required><option value="" selected disabled>Choose campus</option><option value="vancouver">Vancouver</option><option value="okanagan">Okanagan</option></select></label>
+              <label>Original course or exam<input name="originalCourse" list="transfer-exam-subjects" maxlength="120" required placeholder="e.g. Calculus BC or Biology HL" autocomplete="off" /></label>
+              <datalist id="transfer-exam-subjects"></datalist>
+              <label id="transfer-exam-score-label" hidden>Exam score<select name="examScore" id="transfer-exam-score"><option value="">Choose score</option></select></label>
+              <label id="transfer-other-score-label" hidden>Exam score or course grade (optional)<input name="otherScore" maxlength="30" placeholder="e.g. 85%, A, or 720/800" /></label>
+              <label id="transfer-ib-diploma-label" hidden>IB diploma<select name="ibDiploma"><option value="">Choose qualification</option><option value="yes">Completed IB diploma</option><option value="no">Individual IB courses / no diploma</option></select></label>
+              <p id="transfer-lookup-status" class="transfer-lookup-status" role="status">Choose a source and campus to look up published exam credit.</p>
+              <label class="transfer-manual-entry"><input name="manualEntry" type="checkbox" /> Enter an assessed award manually</label>
+              <label>UBC equivalent<input name="ubcEquivalent" maxlength="240" placeholder="Filled from the published rule" readonly /></label>
+              <label>Total credits<input name="credits" type="number" min="0.5" max="60" step="0.5" required readonly /></label>
+              <label>Application<select name="application"><option value="general">General credit</option><option value="program">Program credit</option><option value="elective">Elective credit</option></select></label>
+              <p id="transfer-application-recommendation" class="transfer-lookup-status" role="status">A credit application will be suggested after you enter an award.</p>
+              <label>Status<select name="status"><option value="unconfirmed">Unconfirmed</option><option value="confirmed">Confirmed UBC credit</option></select></label>
+              <label class="transfer-credit-notes">Notes (optional)<input name="notes" maxlength="500" placeholder="Assessment note or reference" /></label>
+              <button type="submit" disabled>Save transfer credit</button>
+            </form>
+          </section>
+      </section>
+      <section id="audit-page" data-page="audit" class="tool-page audit-page" aria-label="Degree audit" hidden>
+          <section class="detail-card" aria-labelledby="degree-audit-title">
+            <p class="eyebrow">Degree progress</p>
+            <h2 id="degree-audit-title">Degree audit</h2>
+            <p class="audit-filter-help">Campus, faculty, program, year, and course scope stay in sync with the course finder. Starting term is saved separately for your degree planning.</p>
+            <form id="audit-profile-form" class="audit-filter-grid">
+              <label for="audit-search-campus">Campus<select id="audit-search-campus" aria-label="Campus"><option value="" selected disabled>Choose campus</option><option value="vancouver">Vancouver campus</option><option value="okanagan">Okanagan campus</option></select></label>
+              <label for="audit-search-program">Faculty or school<select id="audit-search-program" aria-label="Program" disabled><option value="" selected disabled>Choose campus first</option></select></label>
+              <label for="audit-search-specialization">Program or specialization<select id="audit-search-specialization" aria-label="Program or specialization" disabled><option value="" selected disabled>Choose Faculty or school</option></select></label>
+              <label for="audit-search-year">Year in program<select id="audit-search-year" aria-label="Year in program"><option value="" selected disabled>Choose year</option><option value="1">1st year</option><option value="2">2nd year</option><option value="3">3rd year</option><option value="4">4th year</option><option value="5">5th year or later</option></select></label>
+              <label for="audit-search-scope">Course scope<select id="audit-search-scope" aria-label="Course scope"><option value="required">Required courses</option><option value="field">Other courses in this discipline</option><option value="all">All courses in this discipline</option></select></label>
+              <label for="audit-search-term">Starting term<select id="audit-search-term" aria-label="Starting term"><option value="" selected>Choose starting term</option><option value="t1">Winter Term 1 · September–December</option><option value="t2">Winter Term 2 · January–April</option><option value="s1">Summer Term 1 · May–June</option><option value="s2">Summer Term 2 · July–August</option></select></label>
+              <button id="refresh-degree-audit" type="submit">Run degree audit</button>
+            </form>
+            <div id="degree-audit" aria-live="polite"><p>Choose your campus, faculty, program, and year above, then run the degree audit.</p></div>
+          </section>
+      </section>
+          <footer class="source-card sources-footer" aria-label="Data sources">
             <p class="eyebrow">Data sources</p>
+            <div class="source-item">
+              <a href="https://you.ubc.ca/applying-ubc/applied/first-year-credit/" target="_blank" rel="noreferrer">Vancouver AP, IB and A-level credit <span>↗</span></a>
+              <p>Published exam scores, course equivalents, and credit amounts.</p>
+            </div>
+            <div class="source-item">
+              <a href="https://you.ubc.ca/applying-ubc/applied/first-year-credit-ok/" target="_blank" rel="noreferrer">Okanagan AP, IB and A-level credit <span>↗</span></a>
+              <p>Campus-specific exam credit and conditions.</p>
+            </div>
+            <div class="source-item">
             <a href="https://courses.students.ubc.ca/course-search" target="_blank" rel="noreferrer">UBC Course Search <span>↗</span></a>
             <p>Public reference source for the listed section times, delivery mode, and snapshot status.</p>
+            </div>
+            <div class="source-item">
             <a href="https://wd10.myworkday.com/ubc/d/inst/13102!CK5mGhIKBggDEMenAhIICgYI1A0Q6AI~*3dPGcpewsCo~/cacheable-task/23819$44.htmld#backheader=true" target="_blank" rel="noreferrer">UBC Workday <span>↗</span></a>
             <p>Authenticated source for the official registration record. This local site does not store CWL credentials.</p>
+            </div>
+            <div class="source-item">
             <a href="https://vancouver.calendar.ubc.ca/academic-programs" target="_blank" rel="noreferrer">UBC Academic Calendar <span>↗</span></a>
             <p>Official source for Arts and Science program listings and published degree requirements.</p>
+            </div>
+            <div class="source-item">
             <a href="https://students.ubc.ca/enrolment/registration/transfer-credits/" target="_blank" rel="noreferrer">UBC Transfer Credits <span>↗</span></a>
             <p>Official guidance for AP, IB, A-level, and post-secondary transfer credits. Confirm how a credit applies in Workday or with advising.</p>
+            </div>
+            <div class="source-item">
             <a href="https://students.ubc.ca/enrolment/courses/course-modes-delivery/" target="_blank" rel="noreferrer">UBC Course Modes of Delivery <span>↗</span></a>
             <p>Workday is the authority for each component’s delivery mode and notes; these may change before registration.</p>
+            </div>
+            <div class="source-item">
             <a href="https://students.ubc.ca/enrolment/registration/register-courses/" target="_blank" rel="noreferrer">UBC Registration Guidance <span>↗</span></a>
             <p>UBC recommends preparing multiple saved schedules and resolving schedule issues before registration.</p>
+            </div>
+            <div class="source-item">
             <a href="https://www.ubc.ca/our-campuses/vancouver/directories/faculties-schools.html" target="_blank" rel="noreferrer">UBC Vancouver Faculties &amp; Schools <span>↗</span></a>
             <p>Official Vancouver campus directory for cross-referencing faculties and schools.</p>
+            </div>
+            <div class="source-item">
             <a href="https://ok.ubc.ca/academics/faculties-and-schools/" target="_blank" rel="noreferrer">UBC Okanagan Faculties &amp; Schools <span>↗</span></a>
             <p>Official Okanagan campus directory for cross-referencing faculties and schools.</p>
-          </section>
-        </aside>
-      </section>
+            </div>
+          </footer>
     </main>
     <script src="app.js?v=disk-schedule-1"></script>
   </body>
