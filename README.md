@@ -4,7 +4,16 @@ Local course-planning dashboard. It distinguishes lectures from discussion compo
 
 ## Start from the terminal
 
-Open Terminal and run:
+When you open this project folder in VS Code, the **Start UBC planner server** task starts the server automatically. If VS Code prompts, choose **Allow Automatic Tasks in Folder**. You can also enable it through the Command Palette: **Tasks: Manage Automatic Tasks in Folder**. The task uses `planner-data` for saved schedules and skips startup if its port is already occupied. Stop it with **Tasks: Terminate Task** or Control-C in its dedicated terminal.
+
+The same launcher can be used from Terminal (it finds a working Python 3.10+ installation, including uv-managed Python):
+
+```bash
+cd "/Users/robertabra-dunbar/UBC Course Planning Tool"
+bash .vscode/start-server.sh
+```
+
+To run the server directly instead:
 
 ```bash
 cd "/Users/robertabra-dunbar/UBC Course Planning Tool"
