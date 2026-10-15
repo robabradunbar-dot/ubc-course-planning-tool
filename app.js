@@ -1,6 +1,6 @@
 const days = ["Mon","Tue","Wed","Thu","Fri"], hourStart = 8, hourEnd = 18, slotsPerHour = 2;
 const dayAliases = { m:"Mon", mon:"Mon", monday:"Mon", t:"Tue", tu:"Tue", tue:"Tue", tues:"Tue", tuesday:"Tue", w:"Wed", wed:"Wed", wednesday:"Wed", r:"Thu", th:"Thu", thu:"Thu", thur:"Thu", thurs:"Thu", thursday:"Thu", f:"Fri", fri:"Fri", friday:"Fri" };
-const PLANNER_STORAGE_KEY = "ubc-course-finder-planner", PLANNER_RECOVERY_STORAGE_KEY = "ubc-course-finder-planner-recovery", PLANNER_DISK_STORAGE_ENDPOINT = "/api/schedule", PLANNER_SCHEMA_VERSION = 5, MAX_PLANNER_IMPORT_BYTES = 1_000_000, MAX_PLANNER_RECORDS = 1_000, MAX_SCHEDULE_PLANS = 4, VALID_TERMS = new Set(["s1", "s2", "t1", "t2"]), VALID_SCHEDULE_STATUSES = new Set(["reference", "needs-recheck", "confirmed"]), VALID_TRANSFER_STATUSES = new Set(["unconfirmed", "confirmed"]), VALID_TRANSFER_APPLICATIONS = new Set(["general", "program", "elective"]);
+const PLANNER_STORAGE_KEY = "ubc-course-finder-planner", PLANNER_RECOVERY_STORAGE_KEY = "ubc-course-finder-planner-recovery", PLANNER_DISK_STORAGE_ENDPOINT = "api/schedule", PLANNER_SCHEMA_VERSION = 5, MAX_PLANNER_IMPORT_BYTES = 1_000_000, MAX_PLANNER_RECORDS = 1_000, MAX_SCHEDULE_PLANS = 4, VALID_TERMS = new Set(["s1", "s2", "t1", "t2"]), VALID_SCHEDULE_STATUSES = new Set(["reference", "needs-recheck", "confirmed"]), VALID_TRANSFER_STATUSES = new Set(["unconfirmed", "confirmed"]), VALID_TRANSFER_APPLICATIONS = new Set(["general", "program", "elective"]);
 function normalizeMeetingDays(values) {
   const sourceValues = Array.isArray(values) ? values : [values];
   return [...new Set(sourceValues.flatMap(value => String(value || "").toLowerCase().split(/[\s,;/]+/).map(token => dayAliases[token.replace(".", "")]).filter(Boolean)))];
@@ -178,7 +178,7 @@ async function restorePlannerBackup() {
   restorePlannerBackupButton.disabled = true;
   if (calendarStorageStatus) calendarStorageStatus.textContent = "Restoring ubcschedulebackup.json…";
   try {
-    const response = await fetch("/api/schedule/restore-backup", { method: "POST" });
+    const response = await fetch("api/schedule/restore-backup", { method: "POST" });
     if (!response.ok) throw new Error(await response.text());
     plannerStore = validatePlannerStore(await response.json());
     const snapshot = JSON.stringify(plannerStore);
@@ -505,7 +505,7 @@ async function loadDegreeAudit() {
   if (!profile.campus || !profile.program || !profile.specialization || profile.specialization === "undecided") { auditMessage("Choose a specific campus, program, and specialization in Advanced Search before running a degree audit."); return; }
   auditMessage("Loading published degree requirements…");
   try {
-    const response = await fetch(`/api/degree-audit?${new URLSearchParams({ program: profile.program, specialization: profile.specialization, specializationName: profile.specializationName, campus: profile.campus })}`);
+    const response = await fetch(`api/degree-audit?${new URLSearchParams({ program: profile.program, specialization: profile.specialization, specializationName: profile.specializationName, campus: profile.campus })}`);
     if (!response.ok) throw new Error(await response.text());
     const data = await response.json(), existingElectives = auditMatchesProfile() ? auditElectiveValues(plannerStore.degreeAudit) : { completed: 0, planned: 0 }, existingProgramCredits = auditMatchesProfile() ? auditProgramCreditValues(plannerStore.degreeAudit) : { completed: 0, planned: 0 };
     plannerStore.degreeAudit = normalizedDegreeAudit({ ...data, program: profile.program, specialization: profile.specialization, specializationName: profile.specializationName, campus: profile.campus, fetchedAt: isoNow(), electiveCredits: existingElectives, programCredits: existingProgramCredits });
@@ -583,7 +583,7 @@ async function refreshRegistrationReadiness() {
   try {
     await Promise.all([...grouped].map(async ([campus, codes]) => {
       const params = new URLSearchParams({ campus }); [...codes].forEach(code => params.append("code", code));
-      const response = await fetch(`/api/registration-readiness?${params}`);
+      const response = await fetch(`api/registration-readiness?${params}`);
       if (!response.ok) throw new Error();
       const data = await response.json();
       data.courses.forEach(course => registrationDetailCache.set(course.code, course));
@@ -968,7 +968,7 @@ async function loadSearchPage(page) {
   const pagingButtons = [...searchPagination.querySelectorAll("button")];
   submitButton.disabled = true; pagingButtons.forEach(button => button.disabled = true);
   try {
-    const response = await fetch(`/api/search?${new URLSearchParams({...request, page: String(page)})}`);
+    const response = await fetch(`api/search?${new URLSearchParams({...request, page: String(page)})}`);
     if (!response.ok) throw new Error(await response.text());
     const data = await response.json();
     if (request !== activeSearchRequest) return;
@@ -1025,7 +1025,7 @@ function clearAllHistoryAndCalendar() {
 }
 async function loadFaculties(campus) {
   resetProgram("Loading campus faculties and schools…");
-  try { const response = await fetch(`/api/faculties?${new URLSearchParams({ campus })}`); if (!response.ok) throw new Error(); const faculties = await response.json(); searchProgram.innerHTML = '<option value="" selected disabled>Choose faculty or school</option>'; faculties.forEach(faculty => { const option = document.createElement("option"); option.value = `faculty:${faculty}`; option.textContent = faculty; searchProgram.append(option); }); searchProgram.disabled = false; searchSummary.textContent = "Choose a faculty or school offered at your selected campus."; }
+  try { const response = await fetch(`api/faculties?${new URLSearchParams({ campus })}`); if (!response.ok) throw new Error(); const faculties = await response.json(); searchProgram.innerHTML = '<option value="" selected disabled>Choose faculty or school</option>'; faculties.forEach(faculty => { const option = document.createElement("option"); option.value = `faculty:${faculty}`; option.textContent = faculty; searchProgram.append(option); }); searchProgram.disabled = false; searchSummary.textContent = "Choose a faculty or school offered at your selected campus."; }
   catch { resetProgram("Could not load campus faculties"); searchSummary.textContent = "Could not load the official campus faculty list. Check the local server and try again."; }
 }
 searchCampus.addEventListener("change", () => loadFaculties(searchCampus.value));
@@ -1034,7 +1034,7 @@ searchProgram.addEventListener("change", async () => {
   if (!searchCampus.value || !searchProgram.value.startsWith("faculty:")) return;
   const faculty = searchProgram.value.slice("faculty:".length);
   searchSpecialization.hidden = false; searchSpecialization.disabled = false; searchSpecialization.required = advancedOpen; searchSummary.textContent = "Loading official UBC Academic Calendar specializations…";
-  try { const response = await fetch(`/api/programs?${new URLSearchParams({ faculty, campus: searchCampus.value })}`); if (!response.ok) throw new Error(); const programs = await response.json(); searchSpecialization.innerHTML = '<option value="" selected disabled>Choose program or specialization</option><option value="undecided">Undecided — faculty-level search</option>' + programs.map(program => `<option value="${program.url}">${program.name}</option>`).join(""); searchSummary.textContent = "Choose a specialization (or Undecided), year, and course request."; }
+  try { const response = await fetch(`api/programs?${new URLSearchParams({ faculty, campus: searchCampus.value })}`); if (!response.ok) throw new Error(); const programs = await response.json(); searchSpecialization.innerHTML = '<option value="" selected disabled>Choose program or specialization</option><option value="undecided">Undecided — faculty-level search</option>' + programs.map(program => `<option value="${program.url}">${program.name}</option>`).join(""); searchSummary.textContent = "Choose a specialization (or Undecided), year, and course request."; }
   catch { resetSpecialization(); searchSummary.textContent = "Could not load the official specialization list. Check the local server and try again."; }
 });
 advancedToggle.addEventListener("click", () => setAdvanced(!advancedOpen));

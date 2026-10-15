@@ -166,7 +166,7 @@ class CourseSearchParameterTests(unittest.TestCase):
     def test_browser_planner_store_validates_migrates_and_persists_calendar_entries(self):
         page = Path(__file__).with_name("index.html").read_text()
         app = Path(__file__).with_name("app.js").read_text()
-        self.assertIn('const PLANNER_STORAGE_KEY = "ubc-course-finder-planner", PLANNER_RECOVERY_STORAGE_KEY = "ubc-course-finder-planner-recovery", PLANNER_DISK_STORAGE_ENDPOINT = "/api/schedule", PLANNER_SCHEMA_VERSION = 5', app)
+        self.assertIn('const PLANNER_STORAGE_KEY = "ubc-course-finder-planner", PLANNER_RECOVERY_STORAGE_KEY = "ubc-course-finder-planner-recovery", PLANNER_DISK_STORAGE_ENDPOINT = "api/schedule", PLANNER_SCHEMA_VERSION = 5', app)
         self.assertIn("function validatePlannerStore(value)", app)
         self.assertIn("function migrateLegacyCalendar(value)", app)
         self.assertIn("selectedSections", app)
@@ -181,7 +181,7 @@ class CourseSearchParameterTests(unittest.TestCase):
     def test_schedule_scenarios_load_and_save_through_the_local_disk_snapshot(self):
         app = Path(__file__).with_name("app.js").read_text()
         server = Path(__file__).with_name("server.py").read_text()
-        self.assertIn('PLANNER_DISK_STORAGE_ENDPOINT = "/api/schedule"', app)
+        self.assertIn('PLANNER_DISK_STORAGE_ENDPOINT = "api/schedule"', app)
         self.assertIn("function hydratePlannerFromDisk()", app)
         self.assertIn('fetch(PLANNER_DISK_STORAGE_ENDPOINT, { cache: "no-store" })', app)
         persist = app[app.index("function persistPlannerStore"):app.index("function exportPlannerData")]
@@ -230,7 +230,7 @@ class CourseSearchParameterTests(unittest.TestCase):
         server_source = Path(__file__).with_name("server.py").read_text()
         self.assertIn('id="restore-planner-backup"', page)
         self.assertIn("function restorePlannerBackup()", app)
-        self.assertIn('fetch("/api/schedule/restore-backup", { method: "POST" })', app)
+        self.assertIn('fetch("api/schedule/restore-backup", { method: "POST" })', app)
         self.assertIn('SCHEDULE_BACKUP_FILE = PLANNER_DATA_DIR / "ubcschedulebackup.json"', server_source)
         self.assertIn("def restore_local_schedule_backup():", server_source)
         self.assertIn('path != "/api/schedule/restore-backup"', server_source)
@@ -407,7 +407,7 @@ class CourseSearchParameterTests(unittest.TestCase):
         self.assertIn('"Credit totals"', app)
         self.assertIn('"Recheck in Workday"', app)
         self.assertIn("function refreshRegistrationReadiness()", app)
-        self.assertIn("/api/registration-readiness?", app)
+        self.assertIn("api/registration-readiness?", app)
         self.assertIn("refreshRegistrationReadinessButton.addEventListener", app)
 
     def test_calendar_registration_parser_extracts_public_eligibility_notes(self):

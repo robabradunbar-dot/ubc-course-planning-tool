@@ -22,6 +22,22 @@ python3 server.py
 
 Then open [http://127.0.0.1:8000](http://127.0.0.1:8000). Leave that Terminal window open while using the app; press `Control-C` in it to stop the server. The course finder performs read-only requests to UBC's public Course Search through the local server; no credentials are stored. UBC Workday is linked as the official authenticated source, but cannot be fetched by the site without a user-authenticated integration.
 
+## UBC Jupyter coding workspace
+
+Open a terminal inside your UBC coding workspace. Check `python3 --version` (Python 3.10+ is required), then clone this private repository using your own GitHub authentication:
+
+```bash
+git clone https://github.com/robabradunbar-dot/ubc-course-planning-tool.git
+cd ubc-course-planning-tool
+bash scripts/start-jupyter.sh
+```
+
+The server uses only Python's standard library; no pip packages or Docker are needed. Keep the terminal running. With Jupyter Server Proxy enabled, open `https://open.jupyter.ubc.ca/user/rabradun/proxy/8000/` (including the trailing slash). The launcher also prints the proxy path from `JUPYTERHUB_SERVICE_PREFIX` when available. API requests are relative to that path, so search, schedule saving, backup restore, and degree checks stay behind the Jupyter proxy. See [Jupyter Server Proxy's URL documentation](https://jupyter-server-proxy.readthedocs.io/en/latest/arbitrary-ports-hosts.html).
+
+If the proxy URL returns 404, check `python3 -m pip show jupyter-server-proxy` and ask UBC workspace support whether forwarding local web servers is enabled. If port 8000 is occupied, run `PLANNER_PORT=8001 bash scripts/start-jupyter.sh` and use `/proxy/8001/` instead. The workspace may stop the server when your session is shut down.
+
+Saved data belongs in `planner-data` inside the workspace. To bring your current schedule across, export it from the local app and import it in the workspace app, or upload `ubcschedule.json` and `ubcschedulebackup.json` into that directory **before opening the planner**. These files are excluded from Git. The workspace and your Mac have separate copies; changes do not automatically sync. Verify that your UBC workspace preserves files between sessions.
+
 ## Docker
 
 The included Alpine-based container contains only the Python standard-library server and static application files. Planner data is deliberately excluded from the image and stored in an external mounted directory instead.
