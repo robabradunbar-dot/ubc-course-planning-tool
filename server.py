@@ -287,9 +287,14 @@ def course_subjects():
             subjects.append({"id": subject_id, "name": match.group(1), "campus": match.group(2).lower()})
     return subjects
 
+def normalize_course_query(query):
+    """Separate compact subject/three-digit-number tokens before parsing."""
+    return re.sub(r"(?<!\w)([A-Z][A-Z&]*(?:_[VO])?)(\d{3}[A-Z]?)(?!\w)", r"\1 \2", query, flags=re.I)
+
 def subject_phrase(query):
     """Extract the words intended as a subject, without a course number."""
-    phrase = re.sub(r"\b\d{3}[A-Za-z]?\b", "", query)
+    phrase = re.sub(r"\b\d{3}[A-Za-z]?\b", "", normalize_course_query(query))
+    phrase = re.sub(r"\b([A-Z&]+)_[VO]\b", r"\1", phrase, flags=re.I)
     return re.sub(r"\s+", " ", phrase).strip(" ,-")
 
 def resolve_subject(query, campus):
@@ -368,7 +373,7 @@ def calendar_course_codes(value):
 def build_search_params(query, term, campus="vancouver", subject_id=None):
     """Turn a course request into the public Course Search's actual filters."""
     params = {"campus": CAMPUSES[campus]["id"], "academic_period": academic_period(term, campus)}
-    remainder = query.strip()
+    remainder = normalize_course_query(query).strip()
     # Course Search needs an internal numeric subject id for a subject filter.  We
     # only maintain those ids where they are known, but a standard UBC code such
     # as DHYG_V 310 can still be searched safely by its number across subjects.
@@ -390,6 +395,7 @@ def build_search_params(query, term, campus="vancouver", subject_id=None):
 
 def requested_subject_query(query):
     """Return a subject query and whether it is an exact known code mapping."""
+    query = normalize_course_query(query)
     # A course number may be written before or after the subject: both
     # "eng 101" and "101 eng" must narrow the catalogue in the same way.
     # Keep title-only requests as title searches; this post-filter applies only
@@ -866,6 +872,7 @@ def cache_search_candidates(key, build):
 
 def search_candidates(query, term, program, specialization, specialization_name, year, scope, campus, delivery, advanced):
     """Build and cache catalog candidates without eagerly fetching every section."""
+    query = normalize_course_query(query)
     key = (query, term, program, specialization, specialization_name, year, scope, campus, delivery, advanced)
     def build():
         if advanced:

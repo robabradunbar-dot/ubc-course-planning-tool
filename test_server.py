@@ -44,9 +44,45 @@ class CourseSearchParameterTests(unittest.TestCase):
             for course in fixtures:
                 number = course["code"].split()[-1]
                 campus = "vancouver" if "_V " in course["code"] else "okanagan"
-                for query in (number, f'{course["name"]} {number}', f'{course["short"]} {number}'):
+                prefix = course["code"].split("_", 1)[0]
+                campus_prefix = course["code"].split()[0]
+                for query in (number, f'{course["name"]} {number}', f'{course["short"]} {number}', f'{course["short"]}{number}', f'{prefix.lower()}{number}', f'{campus_prefix}{number}'):
                     results = catalog_courses(query, "t1", campus)
                     self.assertIn(course["code"], [result["code"] for result in results], query)
+
+    def test_compact_course_codes_match_spaced_codes_with_campuses_and_suffixes(self):
+        for compact, spaced in (("ai100", "ai 100"), ("MATH101", "MATH 101"), ("cpsc110", "cpsc 110"), ("anth100A", "anth 100A"), ("DHYG_V310", "DHYG_V 310"), ("HMKN_O101", "HMKN_O 101")):
+            with self.subTest(query=compact):
+                self.assertEqual(server.normalize_course_query(compact), spaced)
+                self.assertEqual(build_search_params(compact, "t1"), build_search_params(spaced, "t1"))
+                self.assertEqual(server.subject_phrase(compact), server.subject_phrase(spaced))
+                self.assertEqual(server.requested_subject_query(compact), server.requested_subject_query(spaced))
+                self.assertNotIn("title", build_search_params(compact, "t1"))
+        for query in ("101", "100A", "2026 planning", "covid19", "chem1000", "Computer Science", "101 eng"):
+            with self.subTest(unchanged=query):
+                self.assertEqual(server.normalize_course_query(query), query)
+
+    def test_compact_and_spaced_queries_share_the_candidate_cache(self):
+        server.SEARCH_CANDIDATE_CACHE.clear()
+        try:
+            with patch("server.broad_search_courses", return_value=[]) as search, patch("server.resolve_subject", return_value=(None, [])):
+                compact = search_candidates("ai100", "auto", "", "", "", "", "required", "all", "all", False)
+                spaced = search_candidates("ai 100", "auto", "", "", "", "", "required", "all", "all", False)
+                self.assertEqual(compact, spaced)
+                search.assert_called_once_with("ai 100")
+        finally:
+            server.SEARCH_CANDIDATE_CACHE.clear()
+
+    def test_ai100_returns_ai100_without_unrelated_number_matches(self):
+        html = 'Displaying 1 - 2 of 2 courses' + ''.join(
+            f'<article class="relative shadow ubc-card"><span class="field--name-title">{title}</span>Course Code: {code}<div data-course-id="{index}"></div></article>'
+            for index, (code, title) in enumerate((("AI_V 100", "Introduction to Artificial Intelligence"), ("ECON_V 100", "Economics")))
+        )
+        with patch("server.get", return_value=html.encode()), patch("server.course_subjects", return_value=[]):
+            spaced = catalog_courses("ai 100", "t1", "vancouver")
+            compact = catalog_courses("ai100", "t1", "vancouver")
+            self.assertEqual(compact, spaced)
+            self.assertEqual([course["code"] for course in compact], ["AI_V 100"])
 
     def test_advanced_options_css_respects_the_hidden_attribute(self):
         styles = Path(__file__).with_name("styles.css").read_text()
