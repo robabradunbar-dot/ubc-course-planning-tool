@@ -1,4 +1,5 @@
-const days = ["Mon","Tue","Wed","Thu","Fri"], hourStart = 8, hourEnd = 18, slotsPerHour = 2;
+const days = ["Mon","Tue","Wed","Thu","Fri"], slotsPerHour = 2;
+let hourStart = 8, hourEnd = 18;
 const dayAliases = { m:"Mon", mon:"Mon", monday:"Mon", t:"Tue", tu:"Tue", tue:"Tue", tues:"Tue", tuesday:"Tue", w:"Wed", wed:"Wed", wednesday:"Wed", r:"Thu", th:"Thu", thu:"Thu", thur:"Thu", thurs:"Thu", thursday:"Thu", f:"Fri", fri:"Fri", friday:"Fri" };
 const PLANNER_STORAGE_KEY = "ubc-course-finder-planner", PLANNER_RECOVERY_STORAGE_KEY = "ubc-course-finder-planner-recovery", PLANNER_DISK_STORAGE_ENDPOINT = "api/schedule", PLANNER_SCHEMA_VERSION = 5, MAX_PLANNER_IMPORT_BYTES = 1_000_000, MAX_PLANNER_RECORDS = 1_000, MAX_SCHEDULE_PLANS = 4, VALID_TERMS = new Set(["s1", "s2", "t1", "t2"]), VALID_SCHEDULE_STATUSES = new Set(["reference", "needs-recheck", "confirmed"]), VALID_TRANSFER_STATUSES = new Set(["unconfirmed", "confirmed"]), VALID_TRANSFER_APPLICATIONS = new Set(["general", "program", "elective"]);
 function normalizeMeetingDays(values) {
@@ -150,7 +151,7 @@ function showPlannerPage(view, updateHistory = true) {
     else link.removeAttribute("aria-current");
   });
   if (updateHistory && window.location.hash !== `#${view}`) history.pushState(null, "", `#${view}`);
-  document.title = `UBC Course Planning Tool · ${names[view]}`;
+  document.title = `Course Campus · ${names[view]}`;
   if (view === "calendar") renderCalendar();
 }
 let diskWriteQueue = Promise.resolve();
@@ -365,7 +366,7 @@ async function importPlannerData(file) {
   try {
     if (file.size > MAX_PLANNER_IMPORT_BYTES) throw new Error("That JSON file is too large. Imports are limited to 1 MB of planner data.");
     const raw = JSON.parse(await file.text());
-    if (!importablePlannerStore(raw)) throw new Error("That file is not a valid UBC Course Planning Tool export.");
+    if (!importablePlannerStore(raw)) throw new Error("That file is not a valid Course Campus planner export.");
     const imported = validatePlannerStore(raw), importedPlanCount = Object.values(imported.calendar.plansByPeriod).flat().reduce((total, plan) => total + plan.entries.length, 0), summary = `${importedPlanCount} planned course${importedPlanCount === 1 ? "" : "s"} across saved plans and ${imported.completedCourses.length} completed course record${imported.completedCourses.length === 1 ? "" : "s"}`;
     if (!window.confirm(`Import ${summary}? This replaces the planner data currently stored in this browser.`)) return;
     applyImportedPlannerStore(raw);
@@ -430,6 +431,9 @@ function activeCourses() {
 function samePlanningPeriod(first, second) {
   return first.period.sessionYear === second.period.sessionYear && first.period.term === second.period.term;
 }
+function hasInternalMeetingConflict(entry) {
+  return entry.selectedSections.some((section, index) => entry.selectedSections.slice(index + 1).some(other => sectionsOverlap(section, other)));
+}
 function calendarConflictGroups(entries = activePlanEntries()) {
   const parent = new Map(entries.map(entry => [entry.id, entry.id]));
   const rootFor = id => {
@@ -444,7 +448,7 @@ function calendarConflictGroups(entries = activePlanEntries()) {
   }));
   const groups = new Map();
   entries.forEach(entry => { const root = rootFor(entry.id); if (!groups.has(root)) groups.set(root, []); groups.get(root).push(entry); });
-  return [...groups.values()].filter(group => group.length > 1);
+  return [...groups.values()].filter(group => group.length > 1 || group.some(hasInternalMeetingConflict));
 }
 function calendarEventKey(course, component, day) {
   return `${course.id}:${component.section}:${component.type}:${day}`;
@@ -569,11 +573,32 @@ function confirmedTransferCodeSet() {
 function confirmedTransferCredits(application) {
   return plannerStore.transferCredits.filter(record => record.status === "confirmed" && record.application === application).reduce((total, record) => total + record.credits, 0);
 }
+function allCalendarPlans() {
+  const order = {s1:0, s2:1, t1:2, t2:3};
+  return Object.entries(plannerStore.calendar.plansByPeriod).flatMap(([key, plans]) => {
+    const [year, term] = key.split(":");
+    return plans.map(plan => ({ key, period: {sessionYear: Number(year), term}, plan }));
+  }).sort((a, b) => a.period.sessionYear - b.period.sessionYear || order[a.period.term] - order[b.period.term]);
+}
 function renderPlannedCourses() {
-  const entries = [...allSelectedPlanEntries()].sort((left, right) => Number(left.period.sessionYear) - Number(right.period.sessionYear) || left.period.term.localeCompare(right.period.term) || left.course.code.localeCompare(right.course.code));
-  if (!entries.length) { plannedCoursesPanel.innerHTML = "<p>No classes are currently in your calendar.</p>"; return; }
-  plannedCoursesPanel.innerHTML = entries.map(entry => `<button class="planned-course-record" type="button" data-planned-course-id="${entry.id}"><strong>${entry.course.code}</strong><span>${entry.course.title}</span><span>${periodLabel(entry.period)}</span></button>`).join("");
-  plannedCoursesPanel.querySelectorAll(".planned-course-record").forEach(button => button.addEventListener("click", () => selectPlannedCourse(button.dataset.plannedCourseId)));
+  const groups = allCalendarPlans();
+  plannedCoursesPanel.replaceChildren();
+  if (!groups.length) { plannedCoursesPanel.innerHTML = "<p>No classes are currently in your calendar.</p>"; return; }
+  groups.forEach(({key, period, plan}) => {
+    const group = document.createElement("details"), heading = document.createElement("summary"), list = document.createElement("div");
+    const active = key === periodKey() && plan.id === activePlanForPeriod()?.id;
+    group.className = "academic-plan-group"; group.dataset.planId = plan.id; group.dataset.periodKey = key; group.open = active;
+    heading.textContent = `${plan.name}${active ? " (active)" : ""} · ${periodLabel(period)} · ${plan.entries.length} class${plan.entries.length === 1 ? "" : "es"}`;
+    list.className = "planned-course-list";
+    [...plan.entries].sort((a, b) => a.course.code.localeCompare(b.course.code)).forEach(entry => {
+      const button = document.createElement("button"), code = document.createElement("strong"), title = document.createElement("span");
+      button.type = "button"; button.className = "planned-course-record"; button.dataset.plannedCourseId = entry.id;
+      code.textContent = entry.course.code; title.textContent = entry.course.title;
+      button.append(code, title); button.addEventListener("click", () => selectPlannedCourse(entry.id, plan.id, key)); list.append(button);
+    });
+    if (!plan.entries.length) { const empty = document.createElement("p"); empty.textContent = "No classes in this plan."; list.append(empty); }
+    group.append(heading, list); plannedCoursesPanel.append(group);
+  });
 }
 function removeCompletedCourse(recordId, resetSelectedDetail = false) {
   const record = plannerStore.completedCourses.find(item => item.id === recordId);
@@ -753,15 +778,16 @@ async function refreshRegistrationReadiness() {
 }
 
 function conflictingCourses(entry, component) {
-  const start = toMinutes(component.start || "00:00"), end = toMinutes(component.end || "00:00"), componentDays = normalizeMeetingDays(component.days);
+  const componentDays = normalizeMeetingDays(component.days);
   if (!componentDays.length || !/^\d{2}:\d{2}$/.test(component.start || "") || !/^\d{2}:\d{2}$/.test(component.end || "")) return [];
-  return activeCourses().filter(course => course.id !== entry.id && course.components.some(other => normalizeMeetingDays(other.days).some(day => componentDays.includes(day)) && /^\d{2}:\d{2}$/.test(other.start || "") && start < toMinutes(other.end) && end > toMinutes(other.start))).map(course => course.code);
+  return activeCourses().flatMap(course => course.components.filter(other => !(course.id === entry.id && other.section === component.section && other.type === component.type) && sectionsOverlap(component, other)).map(other => course.id === entry.id ? `${course.code} (${other.type} ${other.section})` : course.code));
 }
 function showDetail(course, component) {
   const conflicts = conflictingCourses(course.entry, component), warning = conflicts.length ? `<p class="calendar-conflict">Schedule conflict with ${[...new Set(conflicts)].join(", ")}.</p>` : "", plan = activePlanForPeriod(course.entry.period.sessionYear, course.entry.period.term);
-  details.innerHTML = `<h2>${course.code}</h2><p>${course.title}</p><div class="detail-list"><div><span>Schedule plan</span><strong>${plan.name}</strong></div><div><span>Component</span><strong>${component.section} · ${component.type}</strong></div><div><span>Meeting</span><strong>${component.days.join(" / ") || "Not published"} ${component.start ? `· ${component.start}–${component.end}` : ""}</strong></div><div><span>Delivery</span><strong>${component.delivery || "In person"}</strong></div><div><span>Reference status</span><strong>${component.status} · ${course.entry.scheduleStatus}</strong></div></div>${warning}<button class="remove-course" type="button">Remove ${course.code} from ${plan.name}</button><button class="complete-course" type="button">Mark ${course.code} completed</button>`;
+  details.innerHTML = `<h2>${course.code}</h2><p>${course.title}</p><div class="detail-list"><div><span>Schedule plan</span><strong>${plan.name}</strong></div><div><span>Component</span><strong>${component.section} · ${component.type}</strong></div><div><span>Meeting</span><strong>${component.days.join(" / ") || "Not published"} ${component.start ? `· ${component.start}–${component.end}` : ""}</strong></div><div><span>Delivery</span><strong>${component.delivery || "In person"}</strong></div><div><span>Reference status</span><strong>${component.status} · ${course.entry.scheduleStatus}</strong></div></div>${warning}<button class="change-meeting" type="button">Change meeting time</button><button class="remove-course" type="button">Remove ${course.code} from ${plan.name}</button><button class="complete-course" type="button">Mark ${course.code} completed</button>`;
   details.querySelector(".remove-course").addEventListener("click", () => removeCourse(course));
   details.querySelector(".complete-course").addEventListener("click", () => markCourseCompleted(course));
+  details.querySelector(".change-meeting").addEventListener("click", () => openMeetingChange(meetingContext(course.entry, component), normalizeMeetingDays(component.days)[0] || "Mon"));
 }
 function showCompletedCourseDetail(recordId) {
   const record = plannerStore.completedCourses.find(item => item.id === recordId);
@@ -770,9 +796,11 @@ function showCompletedCourseDetail(recordId) {
   details.querySelector(".record-search").addEventListener("click", () => searchAuditCourse(record.course.code));
   details.querySelector(".remove-record-detail").addEventListener("click", () => removeCompletedCourse(record.id, true));
 }
-function selectPlannedCourse(entryId) {
-  const entry = allSelectedPlanEntries().find(item => item.id === entryId);
+function selectPlannedCourse(entryId, planId = "", selectedPeriodKey = "") {
+  const group = allCalendarPlans().find(item => (!planId || item.plan.id === planId) && (!selectedPeriodKey || item.key === selectedPeriodKey) && item.plan.entries.some(entry => entry.id === entryId));
+  const entry = group?.plan.entries.find(item => item.id === entryId);
   if (!entry) return;
+  plannerStore.calendar.activePlanIds[group.key] = group.plan.id;
   activeYear = entry.period.sessionYear;
   activeTerm = entry.period.term;
   calendarYear.value = String(activeYear);
@@ -832,11 +860,15 @@ function removeSearchCourseFromHistory() {
   removeTakenDialog.close();
 }
 function renderCalendar() {
+  if (calendarDrag) clearCalendarDrag();
+  const courses = activeCourses(), range = meetingHourRange(courses.flatMap(course => course.components));
+  hourStart = range.start; hourEnd = range.end;
+  calendar.style.gridTemplateRows = `32px repeat(${(hourEnd - hourStart) * slotsPerHour},34px)`;
   calendar.innerHTML = "";
   const corner = document.createElement("div"); corner.className = "day"; corner.setAttribute("role", "columnheader"); corner.textContent = "Time"; calendar.append(corner);
-  days.forEach((day, index) => { const header = document.createElement("div"); header.className = "day"; header.setAttribute("role", "columnheader"); header.style.gridColumn = index + 2; header.textContent = day; calendar.append(header); const column = document.createElement("div"); column.className = "day-column"; column.setAttribute("role", "gridcell"); column.setAttribute("aria-label", `${day} calendar column`); column.style.gridColumn = index + 2; calendar.append(column); });
+  days.forEach((day, index) => { const header = document.createElement("div"); header.className = "day"; header.setAttribute("role", "columnheader"); header.style.gridColumn = index + 2; header.textContent = day; header.dataset.calendarDay = day; calendar.append(header); const column = document.createElement("div"); column.className = "day-column"; column.setAttribute("role", "gridcell"); column.setAttribute("aria-label", `${day} calendar column`); column.style.gridColumn = index + 2; column.dataset.calendarDay = day; calendar.append(column); });
   for (let hour = hourStart; hour <= hourEnd; hour++) { const label = document.createElement("div"); label.className = "time"; label.setAttribute("role", "rowheader"); label.style.gridColumn = 1; label.style.gridRow = 2 + (hour - hourStart) * slotsPerHour; label.textContent = `${String(hour).padStart(2,"0")}:00`; calendar.append(label); }
-  const unpublished = [], courses = activeCourses(), layouts = calendarEventLayouts(courses);
+  const unpublished = [], layouts = calendarEventLayouts(courses);
   courses.forEach(course => course.components.forEach(component => {
     const meetingDays = normalizeMeetingDays(component.days), hasScheduledTime = /^\d{2}:\d{2}$/.test(component.start || "") && /^\d{2}:\d{2}$/.test(component.end || "");
     if (!meetingDays.length || !hasScheduledTime) { unpublished.push(`${course.code} ${component.section} (${component.type})`); return; }
@@ -844,7 +876,8 @@ function renderCalendar() {
       const layout = layouts.get(calendarEventKey(course, component, day)) || { index: 0, count: 1, conflict: false }, block = document.createElement("button");
       block.className = `event ${course.className}${layout.conflict ? " has-conflict" : ""}`;
       block.style.gridColumn = days.indexOf(day) + 2;
-      block.style.gridRow = `${rowFor(component.start)} / ${rowFor(component.end)}`;
+      block.dataset.meetingStart = component.start; block.dataset.meetingEnd = component.end;
+      positionCalendarEvent(block);
       block.style.setProperty("--overlap-index", layout.index);
       block.style.setProperty("--overlap-count", layout.count);
       block.setAttribute("role", "gridcell");
@@ -852,6 +885,7 @@ function renderCalendar() {
       block.innerHTML = `<strong>${course.code}</strong>${layout.conflict ? '<span class="conflict-badge" aria-hidden="true">⚠</span>' : ""}<span class="component">${component.section} · ${component.type}</span>`;
       block.title = `${course.code}: ${component.type}, ${component.start}–${component.end}${layout.conflict ? " — scheduling conflict" : ""}`;
       block.addEventListener("click", () => showDetail(course, {...component, days: meetingDays}));
+      bindCalendarMeetingDrag(block, course.entry, component, day);
       calendar.append(block);
     });
   }));
@@ -976,13 +1010,25 @@ function conflictEntryLabel(entry) {
   return `${entry.course.code} — ${entry.course.title}`;
 }
 function renderConflictChoices() {
-  conflictChoices.innerHTML = activeConflictGroups.map((group, index) => `<label class="conflict-choice">${periodLabel(group[0].period)}: choose the course to keep in this overlapping time block<select data-conflict-group="${index}">${group.map(entry => `<option value="${entry.id}">${conflictEntryLabel(entry)}</option>`).join("")}</select></label>`).join("");
+  conflictChoices.innerHTML = activeConflictGroups.filter(group => group.length > 1).map((group, index) => `<label class="conflict-choice">${periodLabel(group[0].period)}: choose the course to keep in this overlapping time block<select data-conflict-group="${index}">${group.map(entry => `<option value="${entry.id}">${conflictEntryLabel(entry)}</option>`).join("")}</select></label>`).join("");
+  activeConflictGroups.flat().filter(hasInternalMeetingConflict).forEach(entry => {
+    const row = document.createElement("div"), message = document.createElement("p"), button = document.createElement("button");
+    row.className = "conflict-choice"; message.textContent = `${entry.course.code} has overlapping components. Both stay scheduled until you change their meeting times.`;
+    button.type = "button"; button.className = "change-meeting"; button.textContent = `Change ${entry.course.code} component times`;
+    button.addEventListener("click", () => {
+      const component = entry.selectedSections.find((part, index) => entry.selectedSections.some((other, otherIndex) => index !== otherIndex && sectionsOverlap(part, other)));
+      conflictDialog.close(); activeConflictGroups = [];
+      if (component) openMeetingChange(meetingContext(entry, component), normalizeMeetingDays(component.days)[0] || "Mon");
+    });
+    row.append(message, button); conflictChoices.append(row);
+  });
 }
 function openConflictDialog(source) {
   activeConflictGroups = calendarConflictGroups();
   if (!activeConflictGroups.length) return;
   const groupCount = activeConflictGroups.length;
   conflictDialogDescription.textContent = source === "import" ? `Your import contains ${groupCount} scheduling conflict${groupCount === 1 ? "" : "s"}. Choose which course to keep in each conflicting time block now, or keep the import and resolve it later.` : `This class creates ${groupCount} scheduling conflict${groupCount === 1 ? "" : "s"}. Choose which course to keep in each conflicting time block now, or keep both and resolve it later.`;
+  if (activeConflictGroups.some(group => group.some(hasInternalMeetingConflict))) conflictDialogDescription.textContent += " Some components of the same course overlap. Solve now lets you change their section times; solve later keeps both with warning signs.";
   conflictChoices.hidden = true;
   conflictChoices.innerHTML = "";
   solveNowButton.hidden = false;
@@ -993,17 +1039,21 @@ function solveConflictsNow() {
   renderConflictChoices();
   conflictChoices.hidden = false;
   solveNowButton.hidden = true;
-  applyConflictResolutionButton.hidden = false;
+  applyConflictResolutionButton.hidden = !activeConflictGroups.some(group => group.length > 1);
 }
 function applyConflictResolution() {
   const selectedIds = new Set([...conflictChoices.querySelectorAll("select[data-conflict-group]")].map(select => select.value)), removeIds = new Set();
-  activeConflictGroups.forEach(group => group.forEach(entry => { if (!selectedIds.has(entry.id)) removeIds.add(entry.id); }));
+  activeConflictGroups.filter(group => group.length > 1).forEach(group => group.forEach(entry => { if (!selectedIds.has(entry.id)) removeIds.add(entry.id); }));
   activePlanForPeriod().entries = activePlanForPeriod().entries.filter(entry => !removeIds.has(entry.id));
-  activeConflictGroups = [];
-  persistPlannerStore("Scheduling conflicts resolved; unselected courses were removed.");
+  activeConflictGroups = calendarConflictGroups();
+  persistPlannerStore(activeConflictGroups.length ? "Selected courses kept; overlapping components still need review." : "Scheduling conflicts resolved; unselected courses were removed.");
   resetDetails();
   renderCalendar();
-  conflictDialog.close();
+  if (activeConflictGroups.length) {
+    conflictDialogDescription.textContent = "Some components still overlap. Change their meeting times, or solve later to keep the warnings.";
+    renderConflictChoices(); conflictChoices.hidden = false;
+    applyConflictResolutionButton.hidden = !activeConflictGroups.some(group => group.length > 1);
+  } else conflictDialog.close();
 }
 function courseCanBeScheduled(course) {
   const choices = sectionChoices(course);
@@ -1098,6 +1148,235 @@ document.querySelector("#cancel-add-course").addEventListener("click", () => add
 solveLaterButton.addEventListener("click", () => { activeConflictGroups = []; conflictDialog.close(); });
 solveNowButton.addEventListener("click", solveConflictsNow);
 applyConflictResolutionButton.addEventListener("click", applyConflictResolution);
+const meetingDialog = document.querySelector("#change-meeting-dialog"), meetingForm = document.querySelector("#change-meeting-form"), meetingDay = document.querySelector("#change-meeting-day"), meetingOptions = document.querySelector("#change-meeting-options"), meetingStatus = document.querySelector("#change-meeting-status"), meetingSubmit = document.querySelector("#confirm-change-meeting");
+let calendarDrag = null, meetingEdit = null, meetingRequestId = 0;
+const meetingType = section => String(section.component || section.type || "Not listed").trim().toLowerCase();
+const meetingOptionRequests = new Map();
+function timedMeeting(section) {
+  const start = secondsToTime(section.start), end = secondsToTime(section.end);
+  return /^\d{2}:\d{2}$/.test(start) && /^\d{2}:\d{2}$/.test(end) && toMinutes(start) >= 0 && toMinutes(end) <= 1440 && toMinutes(end) > toMinutes(start);
+}
+function meetingHourRange(sections) {
+  const timed = sections.filter(timedMeeting);
+  return { start: Math.min(8, ...timed.map(section => Math.floor(toMinutes(secondsToTime(section.start)) / 60))), end: Math.max(18, ...timed.map(section => Math.ceil(toMinutes(secondsToTime(section.end)) / 60))) };
+}
+function positionCalendarEvent(block) {
+  const start = toMinutes(block.dataset.meetingStart), end = toMinutes(block.dataset.meetingEnd), row = rowFor(block.dataset.meetingStart);
+  block.style.gridRow = `${Math.floor(row)} / ${Math.ceil(rowFor(block.dataset.meetingEnd))}`;
+  block.style.alignSelf = "start";
+  block.style.marginTop = `${2 + (row - Math.floor(row)) * 34}px`;
+  block.style.height = `${Math.max(1, (end - start) * 34 / 30 - 4)}px`;
+}
+function setCalendarHourRange(range) {
+  hourStart = range.start; hourEnd = range.end;
+  calendar.style.gridTemplateRows = `32px repeat(${(hourEnd - hourStart) * slotsPerHour},34px)`;
+  calendar.querySelectorAll(".event").forEach(positionCalendarEvent);
+  calendar.querySelectorAll(".time").forEach(label => label.remove());
+  for (let hour = hourStart; hour <= hourEnd; hour++) {
+    const label = document.createElement("div"); label.className = "time"; label.setAttribute("role", "rowheader"); label.style.gridColumn = 1; label.style.gridRow = 2 + (hour - hourStart) * slotsPerHour; label.textContent = `${String(hour).padStart(2,"0")}:00`; calendar.append(label);
+  }
+}
+function fetchMeetingSections(entry) {
+  const params = new URLSearchParams({ code: entry.course.canonicalCode, campus: entry.course.campus, term: entry.period.term });
+  if (entry.course.sourceCourseId) params.set("courseId", entry.course.sourceCourseId);
+  const key = params.toString();
+  if (meetingOptionRequests.has(key)) return meetingOptionRequests.get(key);
+  const request = (async () => {
+    const response = await fetch(`api/meeting-options?${params}`), data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Published meeting options could not load.");
+    if (!Array.isArray(data.sections)) throw new Error("Published sections were not returned.");
+    return data.sections;
+  })().finally(() => { if (meetingOptionRequests.get(key) === request) meetingOptionRequests.delete(key); });
+  meetingOptionRequests.set(key, request);
+  return request;
+}
+function meetingContext(entry, component) {
+  const plan = plansForPeriod(entry.period.sessionYear, entry.period.term).find(item => item.entries.some(candidate => candidate.id === entry.id));
+  return { entryId: entry.id, planId: plan?.id, period: { ...entry.period }, type: meetingType(component), original: JSON.stringify(entry.selectedSections) };
+}
+function meetingEntry(context) {
+  return plansForPeriod(context.period.sessionYear, context.period.term).find(plan => plan.id === context.planId)?.entries.find(entry => entry.id === context.entryId);
+}
+function clearCalendarDrag() {
+  const context = calendarDrag;
+  calendarDrag = null;
+  calendar.querySelectorAll(".calendar-slot").forEach(slot => slot.remove());
+  calendar.querySelectorAll(".drag-target,.dragging").forEach(element => element.classList.remove("drag-target", "dragging"));
+  if (context?.previousHours) setCalendarHourRange(context.previousHours);
+  if (context?.dragHint === unscheduled.textContent) unscheduled.textContent = context.previousHint;
+}
+function bindCalendarMeetingDrag(block, entry, component, day) {
+  block.draggable = true; block.dataset.calendarDay = day;
+  block.addEventListener("dragstart", event => {
+    clearCalendarDrag();
+    const context = { ...meetingContext(entry, component), previousHours: {start: hourStart, end: hourEnd}, previousHint: unscheduled.textContent, sections: null, slots: [] };
+    calendarDrag = context;
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", entry.course.code);
+    block.classList.add("dragging");
+    context.dragHint = "Drag: loading published time slots…"; unscheduled.textContent = context.dragHint;
+    fetchMeetingSections(entry).then(sections => {
+      if (calendarDrag !== context || !meetingChangeIsCurrent(context)) return;
+      context.sections = sections; showCalendarDragSlots(context);
+    }).catch(error => { if (calendarDrag === context) { context.dragHint = `Drag: ${error.message}`; unscheduled.textContent = context.dragHint; } });
+  });
+  block.addEventListener("dragend", clearCalendarDrag);
+}
+function calendarDropDay(event) {
+  const element = event.target.closest("[data-calendar-day]");
+  if (element && calendar.contains(element)) return element.dataset.calendarDay;
+  return [...calendar.querySelectorAll(".day-column")].find(column => { const rect = column.getBoundingClientRect(); return event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom; })?.dataset.calendarDay;
+}
+calendar.addEventListener("dragover", event => {
+  const day = calendarDropDay(event);
+  if (!calendarDrag || !day) return;
+  event.preventDefault(); event.dataTransfer.dropEffect = "move";
+  calendar.querySelectorAll(".day-column").forEach(column => column.classList.toggle("drag-target", column.dataset.calendarDay === day));
+});
+calendar.addEventListener("dragleave", event => { if (!calendar.contains(event.relatedTarget)) calendar.querySelectorAll(".drag-target").forEach(column => column.classList.remove("drag-target")); });
+calendar.addEventListener("drop", event => {
+  const day = calendarDropDay(event), context = calendarDrag, target = event.target.closest(".calendar-slot"), slot = target && context?.slots[Number(target.dataset.slotIndex)];
+  clearCalendarDrag();
+  if (!context || !day) return;
+  event.preventDefault();
+  if (slot) dropOnMeetingSlot(context, slot);
+  else openMeetingChange(context, day, context.sections);
+});
+function showCalendarDragSlots(context) {
+  calendar.querySelectorAll(".calendar-slot").forEach(slot => slot.remove());
+  const choices = availableMeetingSections(context.sections, context.period).filter(section => meetingType(section) === context.type && timedMeeting(section));
+  const range = meetingHourRange(choices);
+  setCalendarHourRange({start: Math.min(hourStart, range.start), end: Math.max(hourEnd, range.end)});
+  const grouped = new Map();
+  choices.forEach(section => normalizeMeetingDays(section.days).forEach(day => {
+    const start = secondsToTime(section.start), end = secondsToTime(section.end), key = `${day}:${start}:${end}`;
+    if (!grouped.has(key)) grouped.set(key, {day, start, end, indices: []});
+    grouped.get(key).indices.push(context.sections.indexOf(section));
+  }));
+  context.slots = [...grouped.values()];
+  const previews = context.slots.map((slot, index) => ({id: `slot-${index}`, components: [{section: String(index), type: "slot", days: [slot.day], start: slot.start, end: slot.end}]})), layouts = calendarEventLayouts(previews), calendarRect = calendar.getBoundingClientRect(), headerHeight = calendar.querySelector(".day").getBoundingClientRect().height;
+  context.slots.forEach((slot, index) => {
+    const column = calendar.querySelector(`.day-column[data-calendar-day="${slot.day}"]`);
+    if (!column) return;
+    const rect = column.getBoundingClientRect(), layout = layouts.get(calendarEventKey(previews[index], previews[index].components[0], slot.day)), outline = document.createElement("div");
+    outline.className = "calendar-slot"; outline.dataset.slotIndex = index; outline.dataset.calendarDay = slot.day;
+    outline.style.left = `${rect.left - calendarRect.left + layout.index * rect.width / layout.count + 3}px`;
+    outline.style.width = `${Math.max(1, rect.width / layout.count - 6)}px`;
+    outline.style.top = `${headerHeight + (toMinutes(slot.start) - hourStart * 60) * 34 / 30 + 2}px`;
+    outline.style.height = `${Math.max(1, (toMinutes(slot.end) - toMinutes(slot.start)) * 34 / 30 - 4)}px`;
+    const names = slot.indices.map(i => context.sections[i].section).join(" / ");
+    outline.textContent = `${slot.start}–${slot.end} · ${names}`;
+    outline.title = slot.indices.map(i => sectionLabel(context.sections[i])).join("\n");
+    outline.setAttribute("aria-label", `Available ${context.type}: ${slot.day}, ${slot.start}–${slot.end}, ${names}`);
+    calendar.append(outline);
+  });
+  context.dragHint = context.slots.length ? "Drag: drop into a green outline to use that published section. Multiple-day sections move all their meetings." : "Drag: no published time slots are available. Drop onto a day to review options, or cancel the drag.";
+  unscheduled.textContent = context.dragHint;
+}
+function meetingChangeIsCurrent(context) {
+  const entry = context && meetingEntry(context);
+  return entry && JSON.stringify(entry.selectedSections) === context.original && activePlanForPeriod()?.id === context.planId && activeYear === context.period.sessionYear && activeTerm === context.period.term;
+}
+function dropOnMeetingSlot(context, slot) {
+  if (!meetingChangeIsCurrent(context)) { calendarStorageStatus.textContent = "The course or active plan changed. Drag the course again to refresh its options."; return; }
+  const entry = meetingEntry(context), available = availableMeetingSections(context.sections, context.period), groups = [...new Set([...context.sections.map(meetingType), ...entry.selectedSections.map(meetingType)])];
+  if (slot.indices.length === 1) {
+    const selected = groups.map(type => {
+      if (type === context.type) return context.sections[slot.indices[0]];
+      const originals = entry.selectedSections.filter(part => meetingType(part) === type);
+      return originals.length === 1 ? available.find(part => meetingType(part) === type && part.section === originals[0].section && secondsToTime(part.start) === originals[0].start && secondsToTime(part.end) === originals[0].end && normalizeMeetingDays(part.days).slice().sort().join() === normalizeMeetingDays(originals[0].days).slice().sort().join()) : null;
+    });
+    if (selected.every(Boolean)) { commitMeetingChange(context, selected); return; }
+  }
+  openMeetingChange({...context, slotCandidates: slot.indices}, slot.day, context.sections, slot.indices.length === 1 ? slot.indices[0] : null);
+}
+function availableMeetingSections(sections, period) {
+  const current = currentPlanningPeriod(), nearest = current.year === Number(period.sessionYear) && current.term === period.term;
+  return nearest ? sections.filter(section => /^open$/i.test(section.status)) : sections;
+}
+async function openMeetingChange(context, day, providedSections = null, preferredIndex = null) {
+  const entry = meetingEntry(context);
+  if (!entry) return;
+  const requestId = ++meetingRequestId;
+  meetingEdit = { ...context, sections: [], groups: [], chosen: {}, loading: true };
+  meetingDay.value = days.includes(day) ? day : "Mon";
+  document.querySelector("#change-meeting-title").textContent = `Change ${entry.course.code} meeting time`;
+  document.querySelector("#change-meeting-description").textContent = `${periodLabel(entry.period)} · ${plansForPeriod(entry.period.sessionYear, entry.period.term).find(plan => plan.id === context.planId).name}. Choose a ${context.type} section that meets on ${meetingDay.value}.`;
+  meetingOptions.replaceChildren(); meetingSubmit.disabled = true; meetingStatus.textContent = "Loading published sections…";
+  if (!meetingDialog.open) meetingDialog.showModal();
+  try {
+    const sections = providedSections || await fetchMeetingSections(entry);
+    if (requestId !== meetingRequestId || !meetingDialog.open) return;
+    meetingEdit.sections = sections;
+    meetingEdit.groups = [...new Set([...sections.map(meetingType), ...entry.selectedSections.map(meetingType)])];
+    if (preferredIndex !== null) meetingEdit.chosen[context.type] = String(preferredIndex);
+    meetingEdit.loading = false;
+    renderMeetingChangeOptions();
+  } catch (error) {
+    if (requestId === meetingRequestId && meetingDialog.open) { meetingStatus.textContent = error.message + " Cancel to keep your current meeting times."; meetingSubmit.disabled = true; }
+  }
+}
+function renderMeetingChangeOptions() {
+  if (!meetingEdit || meetingEdit.loading) return;
+  const entry = meetingEntry(meetingEdit);
+  if (!entry) return;
+  meetingOptions.replaceChildren();
+  const available = availableMeetingSections(meetingEdit.sections, meetingEdit.period);
+  meetingEdit.groups.forEach(type => {
+    const label = document.createElement("label"), select = document.createElement("select");
+    label.textContent = `${type[0].toUpperCase() + type.slice(1)} section${type === meetingEdit.type ? ` on ${meetingDay.value}` : " (same term)"}`;
+    select.required = true; select.dataset.meetingType = type;
+    select.append(new Option("Choose section and time", ""));
+    available.filter(section => meetingType(section) === type && (type !== meetingEdit.type || normalizeMeetingDays(section.days).includes(meetingDay.value) && (!meetingEdit.slotCandidates || meetingEdit.slotCandidates.includes(meetingEdit.sections.indexOf(section))))).forEach(section => select.append(new Option(sectionLabel(section), String(meetingEdit.sections.indexOf(section)))));
+    const original = type === meetingEdit.type ? null : entry.selectedSections.find(section => meetingType(section) === type);
+    const previous = Object.hasOwn(meetingEdit.chosen, type) ? meetingEdit.chosen[type] : original ? String(meetingEdit.sections.findIndex(section => meetingType(section) === type && section.section === original.section)) : "";
+    select.value = [...select.options].some(option => option.value === previous) ? previous : "";
+    meetingEdit.chosen[type] = select.value;
+    if (select.options.length === 1) { select.options[0].textContent = "No published available options"; select.disabled = true; }
+    select.addEventListener("change", () => { meetingEdit.chosen[type] = select.value; validateMeetingChange(); });
+    label.append(select); meetingOptions.append(label);
+  });
+  validateMeetingChange();
+}
+function chosenMeetingSections() {
+  if (!meetingEdit || meetingEdit.loading) return [];
+  const available = availableMeetingSections(meetingEdit.sections, meetingEdit.period), selected = [];
+  for (const type of meetingEdit.groups) {
+    const value = meetingEdit.chosen[type];
+    if (value === "" || value === undefined) return [];
+    const section = meetingEdit.sections[Number(value)];
+    if (!section || !available.includes(section) || meetingType(section) !== type || type === meetingEdit.type && (!normalizeMeetingDays(section.days).includes(meetingDay.value) || meetingEdit.slotCandidates && !meetingEdit.slotCandidates.includes(Number(value)))) return [];
+    selected.push(section);
+  }
+  return selected;
+}
+function validateMeetingChange() {
+  const selected = chosenMeetingSections();
+  const overlap = selected.some((section, index) => selected.slice(index + 1).some(other => sectionsOverlap(section, other)));
+  meetingSubmit.disabled = !selected.length;
+  const noOptions = [...meetingOptions.querySelectorAll("select")].some(select => select.disabled);
+  meetingStatus.textContent = noOptions ? `No complete set of published sections is available for this day. Choose another day or cancel; the existing schedule is unchanged.` : overlap ? "These components overlap. You can save both; the conflict pop-up and calendar warnings will let you resolve it now or later." : !selected.length ? "Choose every required component. Other courses may still conflict; any conflicts will be shown after saving." : "Ready to save. The same course in other plans will stay unchanged.";
+}
+meetingDay.addEventListener("change", () => { if (meetingEdit) { meetingEdit.chosen[meetingEdit.type] = ""; meetingEdit.slotCandidates = null; renderMeetingChangeOptions(); } });
+document.querySelector("#cancel-change-meeting").addEventListener("click", () => meetingDialog.close());
+meetingDialog.addEventListener("close", () => { if (!meetingDialog.open) { meetingRequestId++; meetingEdit = null; } });
+meetingForm.addEventListener("submit", event => {
+  event.preventDefault();
+  const context = meetingEdit, selected = chosenMeetingSections();
+  if (!meetingChangeIsCurrent(context)) { meetingStatus.textContent = "The course or active plan changed while this menu was open. Cancel and choose the course again."; meetingSubmit.disabled = true; return; }
+  if (!selected.length) { validateMeetingChange(); return; }
+  commitMeetingChange(context, selected);
+});
+function commitMeetingChange(context, selected) {
+  if (!meetingChangeIsCurrent(context)) return;
+  const entry = meetingEntry(context);
+  entry.selectedSections = selected.map(section => ({ section: section.section, type: section.component, days: normalizeMeetingDays(section.days), start: secondsToTime(section.start), end: secondsToTime(section.end), status: section.status, delivery: section.delivery }));
+  entry.sourceFetchedAt = isoNow(); entry.scheduleStatus = "needs-recheck";
+  persistPlannerStore(`${entry.course.code} meeting times updated.`);
+  if (meetingDialog.open) meetingDialog.close();
+  renderCalendar(); showDetail(courseForEntry(entry), entry.selectedSections.find(section => meetingType(section) === context.type) || entry.selectedSections[0]);
+  if (calendarConflictGroups().some(group => group.some(item => item.id === entry.id))) openConflictDialog("change");
+}
 const RESULTS_PER_PAGE = 9, PAGE_NUMBER_WINDOW = 5;
 let pagedResults = [], resultPage = 1, resultPageCount = 1, resultHeading = "", activeSearchRequest = null;
 function sectionMarkup(section) {

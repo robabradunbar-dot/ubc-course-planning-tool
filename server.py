@@ -1,4 +1,4 @@
-"""Local UBC Course Planning Tool server with a read-only UBC Course Search proxy."""
+"""Local Course Campus server with a read-only UBC Course Search proxy."""
 from html import unescape
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from socketserver import TCPServer
@@ -770,23 +770,33 @@ def sections(course_id, term, campus="vancouver"):
         "filter[field_academic_term.meta.drupal_internal__target_id]": academic_period(term, campus),
         "fields[node--section]": "title,field_section_number,field_delivery_mode,field_instructional_method,field_start_time,field_end_time,field_days,field_status",
     }
-    payload = json.loads(get(f"{API}?{urlencode(params)}"))
-    labels = {item["id"]: item["attributes"].get("name", "") for item in payload.get("included", [])}
-    output = []
-    for item in payload.get("data", []):
-        attributes, relationships = item["attributes"], item.get("relationships", {})
-        def label(name):
-            relation = relationships.get(name, {}).get("data") or {}
-            return labels.get(relation.get("id"), "Not listed")
-        output.append({
-            "section": attributes.get("field_section_number") or attributes.get("title", "").split("Sec ")[-1],
-            "component": label("field_instructional_method"),
-            "delivery": label("field_delivery_mode"),
-            "status": label("field_status"),
-            "days": normalize_days(attributes.get("field_days") or []),
-            "start": attributes.get("field_start_time"),
-            "end": attributes.get("field_end_time"),
-        })
+    url = f"{API}?{urlencode(params)}"
+    output, seen_pages = [], set()
+    while url:
+        if url in seen_pages:
+            raise ValueError("The published section pagination repeated a page.")
+        seen_pages.add(url)
+        payload = json.loads(get(url))
+        labels = {item["id"]: item["attributes"].get("name", "") for item in payload.get("included", [])}
+        for item in payload.get("data", []):
+            attributes, relationships = item["attributes"], item.get("relationships", {})
+            def label(name):
+                relation = relationships.get(name, {}).get("data") or {}
+                return labels.get(relation.get("id"), "Not listed")
+            output.append({
+                "section": attributes.get("field_section_number") or attributes.get("title", "").split("Sec ")[-1],
+                "component": label("field_instructional_method"),
+                "delivery": label("field_delivery_mode"),
+                "status": label("field_status"),
+                "days": normalize_days(attributes.get("field_days") or []),
+                "start": attributes.get("field_start_time"),
+                "end": attributes.get("field_end_time"),
+            })
+        next_link = payload.get("links", {}).get("next")
+        next_link = next_link.get("href") if isinstance(next_link, dict) else next_link
+        url = urljoin(API, next_link) if next_link else None
+        if url and urlparse(url).netloc != urlparse(API).netloc:
+            raise ValueError("The section page links to an unexpected source.")
     return output
 
 def matching_delivery_sections(section_set, delivery):
@@ -892,6 +902,22 @@ def search_candidates(query, term, program, specialization, specialization_name,
         return tuple(grouped_courses), "All UBC programs, faculties, and specializations", CALENDARS["vancouver"]["programs"], "All catalog courses", tuple(subject_suggestions), tuple(TERMS), "all", "all", ""
     return cache_search_candidates(key, build)
 
+def calendar_meeting_sections(code, term, campus, course_id=""):
+    if campus not in CAMPUSES or not re.fullmatch(r"[A-Z&]{2,10}_[VO] \d{3}[A-Z]?", code):
+        raise ValueError("Choose a valid course and campus.")
+    if not code.split()[0].endswith("_V" if campus == "vancouver" else "_O"):
+        raise ValueError("The course and campus do not match.")
+    if term not in TERMS:
+        raise ValueError("Published summer meeting options are not available from this reference dataset. Your existing schedule has not changed.")
+    if course_id and not re.fullmatch(r"[A-Za-z0-9-]{1,120}", course_id):
+        raise ValueError("The saved course identifier is invalid.")
+    ids = [course_id] if course_id else [course["id"] for course in catalog_courses(code, term, campus) if course["code"].upper() == code]
+    result = []
+    for identifier in dict.fromkeys(ids):
+        # Fetch fresh published availability when editing an existing booking.
+        result.extend(sections.__wrapped__(identifier, term, campus))
+    return result
+
 class LocalThreadingHTTPServer(ThreadingHTTPServer):
     """HTTP server that never blocks on macOS reverse DNS for localhost."""
     def server_bind(self):
@@ -912,6 +938,19 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/api/meeting-options":
+            args = parse_qs(parsed.query)
+            code, campus, term = args.get("code", [""])[0].upper(), args.get("campus", [""])[0], args.get("term", [""])[0]
+            status = 200
+            try:
+                payload = {"code": code, "campus": campus, "term": term, "sections": calendar_meeting_sections(code, term, campus, args.get("courseId", [""])[0])}
+            except ValueError as error:
+                status, payload = 400, {"error": str(error)}
+            except Exception:
+                status, payload = 502, {"error": "Published meeting options could not load. Your existing schedule has not changed. Please try again."}
+            body = json.dumps(payload).encode()
+            self.send_response(status); self.send_header("Content-Type", "application/json"); self.send_header("Cache-Control", "no-store"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+            return
         if parsed.path == "/api/transfer-credits":
             args = parse_qs(parsed.query)
             campus, source = args.get("campus", [""])[0], args.get("source", [""])[0]
@@ -1087,5 +1126,5 @@ if __name__ == "__main__":
     host = os.environ.get("PLANNER_HOST", "127.0.0.1")
     port = int(os.environ.get("PLANNER_PORT", "8000"))
     PLANNER_DATA_DIR.mkdir(parents=True, exist_ok=True)
-    print(f"Serving UBC Course Planning Tool at http://{host}:{port}")
+    print(f"Serving Course Campus at http://{host}:{port}")
     LocalThreadingHTTPServer((host, port), Handler).serve_forever()

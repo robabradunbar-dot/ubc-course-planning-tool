@@ -418,14 +418,14 @@ class CourseSearchParameterTests(unittest.TestCase):
         self.assertIn("searchAuditCourse(record.course.code)", app)
         self.assertIn('details.querySelector(".remove-record-detail").addEventListener', app)
         self.assertIn("removeCompletedCourse(record.id, true)", app)
-        self.assertIn(".record-search:hover { background:#1769c2", page)
+        self.assertIn(".record-search:hover { background:#176449", page)
 
     def test_academic_record_uses_separate_cards_for_calendar_transfer_and_history(self):
         page = Path(__file__).with_name("index.html").read_text()
         self.assertNotIn(".completed-course-record,.planned-course-record { border-top", page)
         self.assertIn('.completed-course-select,.planned-course-record { width:100%; border:0;', page)
         self.assertNotIn(".completed-course-select,.planned-course-record { width:100%; border-right", page)
-        self.assertIn('href="styles.css?v=scenario-persistence-1"', page)
+        self.assertRegex(page, r'href="styles\.css\?v=[^"\s]+"')
         self.assertIn('<section class="detail-card" aria-labelledby="planned-courses-title">', page)
         self.assertIn('<section class="detail-card" aria-labelledby="transfer-credits-title">', page)
         self.assertIn('<section class="detail-card" aria-labelledby="completed-courses-title">', page)
@@ -481,10 +481,10 @@ class CourseSearchParameterTests(unittest.TestCase):
         app = Path(__file__).with_name("app.js").read_text()
         self.assertIn('id="planned-courses-title">Classes in calendar</h2>', page)
         self.assertIn('id="planned-courses"', page)
-        self.assertIn(".completed-course-select:hover strong,.planned-course-record:hover strong { color:#1769c2", page)
+        self.assertIn(".completed-course-select:hover strong,.planned-course-record:hover strong { color:#176449", page)
         self.assertIn("function renderPlannedCourses()", app)
-        self.assertIn('data-planned-course-id="${entry.id}"', app)
-        self.assertIn("function selectPlannedCourse(entryId)", app)
+        self.assertIn('button.dataset.plannedCourseId = entry.id', app)
+        self.assertIn('function selectPlannedCourse(entryId, planId = "", selectedPeriodKey = "")', app)
         self.assertIn("plannerStore.calendar.selectedPeriod = { sessionYear: activeYear, term: activeTerm };", app)
         self.assertIn("showDetail(courseForEntry(entry), entry.selectedSections[0]);", app)
         render_calendar = app[app.index("function renderCalendar()"):app.index("function changeCalendarPeriod()")]
@@ -558,13 +558,17 @@ class CourseSearchParameterTests(unittest.TestCase):
         with patch("server.get", return_value=b"The program requires completion of 20 credits in core coursework. Students must complete a minimum of 120 credits for the degree."):
             self.assertEqual((120,), calendar_total_degree_credit_requirements("https://calendar.example/degree-total"))
 
-    def test_page_branding_is_generic_to_ubc_course_planning(self):
+    def test_course_campus_brand_has_an_accessible_reusable_vector_logo(self):
         page = Path(__file__).with_name("index.html").read_text()
         server = Path(__file__).with_name("server.py").read_text()
-        self.assertIn("<title>UBC Course Planning Tool</title>", page)
-        self.assertIn("<h1>UBC Course Planning Tool</h1>", page)
+        self.assertIn("<title>Course Campus</title>", page)
+        self.assertIn('<h1 class="brand-lockup" aria-label="Course Campus">', page)
+        self.assertIn('aria-label="Course Campus home"', page)
+        self.assertEqual(page.count('id="course-campus-mark"'), 1)
+        self.assertEqual(page.count('<use href="#course-campus-mark" />'), 2)
+        self.assertNotIn("UBC Course Planning Tool", page)
         self.assertNotIn("Second-year schedule", page)
-        self.assertIn("Serving UBC Course Planning Tool", server)
+        self.assertIn("Serving Course Campus", server)
 
     def test_planner_data_can_be_exported_as_a_versioned_json_download(self):
         page = Path(__file__).with_name("index.html").read_text()

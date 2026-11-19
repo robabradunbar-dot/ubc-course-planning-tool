@@ -23,6 +23,7 @@ class JupyterProxyTests(unittest.TestCase):
             "schedule", "restore-backup", "degree-audit", "registration-readiness",
             "search", "faculties", "programs",
             "transfer-credits",
+            "meeting-options",
         })
         for base in ("http://localhost:8000/", "https://example.test/user/test/proxy/8000/"):
             for route in routes:
@@ -63,6 +64,25 @@ class JupyterProxyTests(unittest.TestCase):
                         return
                     self.path = "/" + self.path[len(mount):]
                     route = urlparse(self.path).path
+                    if route == "/api/meeting-options":
+                        rows = [
+                            {"section": "001", "component": "Lecture", "days": ["Mon", "Wed"], "start": "10:00", "end": "11:00", "status": "Open", "delivery": "In person"},
+                            {"section": "002", "component": "Lecture", "days": ["Tue", "Thu"], "start": "11:00", "end": "12:00", "status": "Open", "delivery": "In person"},
+                            {"section": "003", "component": "Lecture", "days": ["Tue"], "start": "13:00", "end": "14:00", "status": "Closed", "delivery": "In person"},
+                            {"section": "D01", "component": "Discussion", "days": ["Tue"], "start": "14:00", "end": "15:00", "status": "Open", "delivery": "In person"},
+                            {"section": "D02", "component": "Discussion", "days": ["Tue"], "start": "15:00", "end": "16:00", "status": "Open", "delivery": "In person"},
+                            {"section": "D03", "component": "Discussion", "days": ["Tue"], "start": "11:00", "end": "12:00", "status": "Open", "delivery": "In person"},
+                            {"section": "004", "component": "Lecture", "days": ["Tue"], "start": "19:15", "end": "20:05", "status": "Open", "delivery": "In person"},
+                            {"section": "005", "component": "Lecture", "days": ["Tue"], "start": "19:15", "end": "20:05", "status": "Open", "delivery": "In person"},
+                            {"section": "006", "component": "Lecture", "days": ["Thu"], "start": "07:15", "end": "08:05", "status": "Open", "delivery": "In person"},
+                        ]
+                        body = json.dumps({"sections": rows}).encode()
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
                     if route == "/api/transfer-credits":
                         args = parse_qs(urlparse(self.path).query)
                         rows = server.parse_transfer_tables(TABLE_HTML)[args["source"][0]]
@@ -114,6 +134,13 @@ window.addEventListener('load', async () => {
   const check = (ok, message) => { if (!ok) failures.push(message); };
   const visible = selector => !!document.querySelector(selector)?.getClientRects().length;
   check(visible('#home-page') && !visible('#calendar-page'), 'Home must start with only course finder');
+  for (const logo of document.querySelectorAll('.brand-mark')) {
+    check(logo.querySelector('use').getBBox().width > 0, 'Course Campus logo must render');
+    const rect = logo.closest('a,h1').getBoundingClientRect();
+    check(rect.left >= 0 && rect.right <= innerWidth, 'Logo must fit the viewport');
+  }
+  check(document.querySelector('.site-brand').ariaLabel === 'Course Campus home', 'Logo must retain its accessible Home link');
+  check(getComputedStyle(document.querySelector('#course-search button[type="submit"]')).backgroundColor === 'rgb(23, 100, 73)', 'Search action must use the green theme');
   const groups = {
     home: ['#course-search'],
     calendar: ['#calendar', '#details', '#schedule-comparison', '#planned-courses', '#completed-courses'],
@@ -126,6 +153,7 @@ window.addEventListener('load', async () => {
     for (const tool of tools) check(visible(tool), 'Missing tool: ' + tool);
     check(visible('.notice') && visible('.sources-footer'), 'Missing shared warning or footer: ' + view);
     check(document.querySelector('.site-nav [aria-current="page"]').dataset.view === view, 'Wrong active navigation');
+    check(document.title.startsWith('Course Campus · '), 'Every page must use the Course Campus title');
     check(document.documentElement.scrollWidth <= innerWidth, 'Page overflows viewport: ' + view);
   }
   const menu = document.querySelector('.save-restore-menu'); menu.open = true;
@@ -261,6 +289,141 @@ window.addEventListener('load', async () => {
   transferCreditForm.requestSubmit();
   check(plannerStore.transferCredits.some(record => record.originalCourse === 'Other exam' && record.examScore === '85%'), 'Other exam score must be stored');
   check(document.documentElement.scrollWidth <= innerWidth, 'Transfer credit form must fit the viewport');
+  document.querySelector('.site-nav [data-view="calendar"]').click();
+  activeYear = currentYear + 1; activeTerm = 't1'; calendarYear.value = String(activeYear); calendarTerm.value = 't1';
+  plannerStore.calendar.selectedPeriod = {sessionYear:activeYear, term:activeTerm};
+  const dragEntry = normalizedEntry({id:'drag-course', period:{sessionYear:activeYear, term:'t1'}, course:{code:'CPSC 110', canonicalCode:'CPSC_V 110', title:'Computation', campus:'vancouver', credits:4, sourceCourseId:'course-id'}, selectedSections:[{section:'001',type:'Lecture',days:['Mon','Wed'],start:'10:00',end:'11:00',status:'Open',delivery:'In person'}, {section:'D01',type:'Discussion',days:['Tue'],start:'14:00',end:'15:00',status:'Open',delivery:'In person'}]});
+  const originalMeetings = JSON.stringify(dragEntry.selectedSections), dragPlan = planRecord([dragEntry],0), backup = planRecord([JSON.parse(JSON.stringify(dragEntry))],1);
+  plannerStore.calendar.plansByPeriod[periodKey()] = [dragPlan, backup]; plannerStore.calendar.activePlanIds[periodKey()] = dragPlan.id;
+  renderCalendar();
+  check(plannedCoursesPanel.querySelectorAll('.academic-plan-group').length === 2, 'Scheduled classes must be grouped by plan, including inactive plans');
+  const backupGroup = [...plannedCoursesPanel.querySelectorAll('.academic-plan-group')].find(group => group.dataset.planId === backup.id);
+  check(backupGroup.querySelector('summary').textContent.includes('Plan B'), 'Each calendar class group must identify its plan');
+  backupGroup.open = true;
+  backupGroup.querySelector('.planned-course-record').click();
+  check(activePlanForPeriod().id === backup.id && details.textContent.includes('CPSC 110'), 'Clicking an inactive-plan course must switch plans and show its details');
+  check(calendarYear.value === String(activeYear) && calendarTerm.value === 't1', 'Opening a grouped course must select its planning period');
+  activateSchedulePlan(dragPlan.id);
+  const block = [...calendar.querySelectorAll('.event')].find(e => e.textContent.includes('001'));
+  check(block.draggable, 'Calendar courses must support dragging');
+  const dataTransfer = new DataTransfer();
+  block.dispatchEvent(new DragEvent('dragstart',{bubbles:true, dataTransfer}));
+  const tuesday = calendar.querySelector('.day-column[data-calendar-day="Tue"]');
+  tuesday.dispatchEvent(new DragEvent('dragover',{bubbles:true,cancelable:true,dataTransfer}));
+  check(tuesday.classList.contains('drag-target'), 'Drag destination must be highlighted');
+  tuesday.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer}));
+  await new Promise(resolve => setTimeout(resolve,200));
+  check(meetingDialog.open && meetingDay.value === 'Tue', 'Dropping must open the menu for the target day');
+  check([...meetingOptions.querySelector('select[data-meeting-type="lecture"]').options].some(o => o.textContent.includes('003')), 'Future planning may show closed reference sections');
+  check(JSON.stringify(dragEntry.selectedSections) === originalMeetings, 'Dropping must not save changes before confirmation');
+  document.querySelector('#cancel-change-meeting').click();
+  await new Promise(resolve => setTimeout(resolve,50));
+  check(JSON.stringify(dragEntry.selectedSections) === originalMeetings, 'Cancel must preserve all original meeting times');
+  showDetail(courseForEntry(dragEntry), dragEntry.selectedSections[0]); details.querySelector('.change-meeting').click();
+  await new Promise(resolve => setTimeout(resolve,200));
+  change('#change-meeting-day','Fri');
+  check(meetingSubmit.disabled && meetingStatus.textContent.includes('No complete set'), 'A day without published options must not permit saving');
+  change('#change-meeting-day','Tue');
+  change('#change-meeting-options [data-meeting-type="lecture"]','1');
+  change('#change-meeting-options [data-meeting-type="discussion"]','');
+  check(meetingSubmit.disabled, 'A required discussion must be selected together with the lecture');
+  change('#change-meeting-options [data-meeting-type="discussion"]','5');
+  check(!meetingSubmit.disabled && meetingStatus.textContent.includes('overlap'), 'Overlapping components may be saved with a conflict warning');
+  change('#change-meeting-options [data-meeting-type="discussion"]','4');
+  check(!meetingSubmit.disabled, 'Compatible required components should allow saving');
+  const conflicting = normalizedEntry({id:'conflicting',period:{sessionYear:activeYear,term:'t1'},course:{code:'MATH 100',title:'Calculus',campus:'vancouver'},selectedSections:[{section:'001',type:'Lecture',days:['Tue'],start:'11:00',end:'12:00'}]});
+  dragPlan.entries.push(conflicting);
+  meetingForm.requestSubmit(); await diskWriteQueue;
+  check(dragPlan.entries.length === 2 && dragEntry.selectedSections.length === 2, 'Editing must replace components without duplicating courses');
+  check(dragEntry.selectedSections[0].section === '002' && dragEntry.selectedSections[0].days.join(',') === 'Tue,Thu', 'All published days of the new section must be applied');
+  check(JSON.stringify(backup.entries[0].selectedSections) === originalMeetings, 'Editing must not change another schedule scenario');
+  check(dragEntry.scheduleStatus === 'needs-recheck' && conflictDialog.open, 'Conflicting changes must trigger the existing conflict workflow');
+  document.querySelector('#solve-later').click();
+  check(calendar.querySelectorAll('.event.has-conflict').length >= 2, 'Unresolved conflicts must remain visible');
+  const currentPeriod = currentPlanningPeriod();
+  check(availableMeetingSections([{status:'Closed'},{status:'Waitlist'},{status:'Open'}],{sessionYear:currentPeriod.year,term:currentPeriod.term}).length === 1, 'Nearest-term edits must filter unavailable sections');
+  check(availableMeetingSections([{status:'Closed'},{status:'Waitlist'},{status:'Open'}],{sessionYear:currentPeriod.year+1,term:'t1'}).length === 3, 'Future edits may use unavailable reference sections');
+  await openMeetingChange(meetingContext(dragEntry,dragEntry.selectedSections[0]),'Tue');
+  change('#change-meeting-options [data-meeting-type="lecture"]','1');
+  dragEntry.selectedSections[0].start = '11:30';
+  meetingForm.requestSubmit();
+  check(meetingDialog.open && meetingStatus.textContent.includes('changed while'), 'An external edit must not be overwritten by a stale dialog');
+  document.querySelector('#cancel-change-meeting').click();
+  await new Promise(resolve => setTimeout(resolve,50));
+  const beforePreview = JSON.stringify(dragEntry.selectedSections);
+  let lectureBlock = [...calendar.querySelectorAll('.event')].find(e => e.textContent.includes('Lecture') && e.textContent.includes('CPSC'));
+  let previewTransfer = new DataTransfer();
+  lectureBlock.dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer:previewTransfer}));
+  await new Promise(resolve => setTimeout(resolve,200));
+  check(calendar.querySelectorAll('.calendar-slot').length > 0 && !meetingDialog.open, 'Dragging must show preview outlines without opening a dialog');
+  const outline = calendar.querySelector('.calendar-slot');
+  check(getComputedStyle(outline).borderColor === 'rgb(35, 129, 91)' && getComputedStyle(outline).borderTopWidth === '2px', 'Time slots must have a visible green outline');
+  check(hourStart === 7 && hourEnd === 21, 'Preview must include early and evening published sections');
+  check([...calendar.querySelectorAll('.calendar-slot')].every(slot => slot.offsetTop >= 32 && slot.offsetTop + slot.offsetHeight <= calendar.offsetHeight), 'Preview outlines must fit the calendar time range');
+  lectureBlock.dispatchEvent(new DragEvent('dragend',{bubbles:true,dataTransfer:previewTransfer}));
+  check(!calendar.querySelector('.calendar-slot') && JSON.stringify(dragEntry.selectedSections) === beforePreview, 'Cancelling a drag must remove previews without saving');
+  check(hourStart === 8 && hourEnd === 18, 'Cancelling must restore the previous calendar range');
+  lectureBlock = [...calendar.querySelectorAll('.event')].find(e => e.textContent.includes('Lecture') && e.textContent.includes('CPSC'));
+  previewTransfer = new DataTransfer();
+  lectureBlock.dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer:previewTransfer}));
+  await new Promise(resolve => setTimeout(resolve,200));
+  const mondaySlot = [...calendar.querySelectorAll('.calendar-slot')].find(slot => slot.dataset.calendarDay === 'Mon' && slot.textContent.includes('001'));
+  mondaySlot.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:previewTransfer}));
+  await diskWriteQueue;
+  check(!meetingDialog.open && dragEntry.selectedSections[0].section === '001', 'Dropping onto one compatible outlined slot must move directly');
+  check(dragEntry.selectedSections[0].days.join(',') === 'Mon,Wed' && dragEntry.selectedSections[1].section === 'D02', 'Direct move must update all published days and retain the linked discussion');
+  check(JSON.stringify(backup.entries[0].selectedSections) === originalMeetings, 'Direct drag move must not affect backup plans');
+  check(!calendar.querySelector('.calendar-slot'), 'A completed drop must clean up preview outlines');
+  lectureBlock = [...calendar.querySelectorAll('.event')].find(e => e.textContent.includes('Lecture') && e.textContent.includes('CPSC'));
+  previewTransfer = new DataTransfer();
+  lectureBlock.dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer:previewTransfer}));
+  await new Promise(resolve => setTimeout(resolve,200));
+  const evening = [...calendar.querySelectorAll('.calendar-slot')].find(slot => slot.textContent.includes('19:15'));
+  evening.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:previewTransfer}));
+  check(meetingDialog.open && meetingSubmit.disabled, 'A slot with multiple sections must require an explicit choice');
+  check(meetingOptions.querySelector('[data-meeting-type="lecture"]').options.length === 3, 'The ambiguous-slot menu must include only the two sections at that time');
+  change('#change-meeting-options [data-meeting-type="lecture"]','6');
+  meetingForm.requestSubmit(); await diskWriteQueue;
+  check(dragEntry.selectedSections[0].start === '19:15' && dragEntry.selectedSections[0].end === '20:05' && hourEnd === 21, 'The evening choice must save its exact published time');
+  const eveningBlock = [...calendar.querySelectorAll('.event')].find(e => e.textContent.includes('004'));
+  check(Math.abs(eveningBlock.offsetTop - (32 + (19*60+15-hourStart*60)*34/30 + 2)) < 2, 'Saved events must align with the outlined quarter-hour start time');
+  check(Math.abs(eveningBlock.offsetHeight - (50*34/30 - 4)) < 2, 'Saved event duration must match the published fifty minutes');
+  dragPlan.entries = [dragEntry];
+  dragEntry.selectedSections[1] = {section:'D03',type:'Discussion',days:['Tue'],start:'11:00',end:'12:00',status:'Open',delivery:'In person'};
+  renderCalendar();
+  const dragSectionTo = async (type, sectionNumber, day) => {
+    const source = [...calendar.querySelectorAll('.event')].find(element => element.textContent.includes(type) && element.textContent.includes('CPSC'));
+    const transfer = new DataTransfer();
+    source.dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer:transfer}));
+    await new Promise(resolve => setTimeout(resolve,200));
+    const destination = [...calendar.querySelectorAll('.calendar-slot')].find(element => element.dataset.calendarDay === day && calendarDrag.slots[Number(element.dataset.slotIndex)].indices.some(index => calendarDrag.sections[index].section === sectionNumber));
+    destination.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:transfer}));
+    await diskWriteQueue;
+  };
+  await dragSectionTo('Lecture','002','Tue');
+  check(conflictDialog.open && !meetingDialog.open, 'Dragging a lecture onto its discussion must use the normal conflict dialog');
+  check(dragPlan.entries.length === 1 && dragEntry.selectedSections.filter(part => part.type === 'Lecture').length === 1 && dragEntry.selectedSections.length === 2, 'A conflicting drag must replace the lecture without duplicating it');
+  check(dragEntry.selectedSections[1].section === 'D03' && dragEntry.selectedSections[1].start === '11:00', 'Dragging the lecture must not change the discussion time');
+  const collidingBlocks = [...calendar.querySelectorAll('.event.has-conflict')];
+  check(collidingBlocks.length === 2 && collidingBlocks.every(block => block.querySelector('.conflict-badge')), 'Both internally conflicting components need warning signs');
+  const firstBounds = collidingBlocks[0].getBoundingClientRect(), secondBounds = collidingBlocks[1].getBoundingClientRect();
+  check(firstBounds.right <= secondBounds.left + 1 || secondBounds.right <= firstBounds.left + 1, 'Lecture and discussion conflicts must appear side by side');
+  check(calendar.querySelectorAll('.event').length === dragEntry.selectedSections.reduce((total, part) => total + part.days.length, 0), 'Multi-day lecture blocks must not be duplicated beyond their published meeting days');
+  document.querySelector('#solve-later').click();
+  check(calendarConflictGroups().length === 1 && planMetrics(dragPlan).conflicts === 1 && conflictingCourses(dragEntry,dragEntry.selectedSections[0]).some(label => label.includes('Discussion')), 'Internal conflicts must remain in metrics and selected-component details');
+  openConflictDialog('change'); document.querySelector('#solve-now').click();
+  check(applyConflictResolutionButton.hidden && conflictChoices.querySelector('.change-meeting'), 'Internal conflicts must offer a section change instead of deleting a required component');
+  conflictChoices.querySelector('.change-meeting').click();
+  await new Promise(resolve => setTimeout(resolve,200));
+  change('#change-meeting-options [data-meeting-type="lecture"]','1');
+  change('#change-meeting-options [data-meeting-type="discussion"]','4');
+  meetingForm.requestSubmit(); await diskWriteQueue;
+  check(!calendarConflictGroups().length && !calendar.querySelector('.event.has-conflict'), 'Explicitly choosing a compatible discussion must clear the internal conflict');
+  const preservedLecture = JSON.stringify(dragEntry.selectedSections[0]);
+  await dragSectionTo('Discussion','D03','Tue');
+  check(conflictDialog.open && JSON.stringify(dragEntry.selectedSections[0]) === preservedLecture, 'Moving the discussion onto the lecture must keep the lecture unchanged');
+  check(dragPlan.entries.length === 1 && dragEntry.selectedSections.length === 2 && JSON.stringify(backup.entries[0].selectedSections) === originalMeetings, 'Repeated component moves must not append lectures or alter backup plans');
+  document.querySelector('#solve-later').click();
   const output = document.createElement('pre'); output.id = 'navigation-test';
   output.textContent = failures.length ? failures.join('; ') : 'NAVIGATION PASS'; document.body.append(output);
 });
@@ -282,7 +445,7 @@ window.addEventListener('load', async () => {
                     result = subprocess.run([
                         chrome, "--headless", "--no-first-run", f"--user-data-dir={profile}",
                         f"--window-size={width},1080",
-                        "--dump-dom", "--virtual-time-budget=15000",
+                        "--dump-dom", "--virtual-time-budget=20000",
                         f"http://127.0.0.1:{httpd.server_port}{mount}",
                     ], capture_output=True, text=True, timeout=30)
                     self.assertEqual(result.returncode, 0, result.stderr[-1500:])

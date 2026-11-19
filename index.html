@@ -3,38 +3,57 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>UBC Course Planning Tool</title>
-    <link rel="stylesheet" href="styles.css?v=scenario-persistence-1" />
+    <title>Course Campus</title>
+    <meta name="theme-color" content="#176449" />
+    <link rel="stylesheet" href="styles.css?v=course-campus-1" />
     <style>
-      .remove-course { margin-top:16px; border:1px solid #b9c4d5; border-radius:8px; background:#fff; color:#17213a; padding:10px 12px; cursor:pointer; font-weight:750; transition:background .15s, border-color .15s, color .15s; }
+      .remove-course { margin-top:16px; border:1px solid #b7cbbd; border-radius:8px; background:#fff; color:#183b30; padding:10px 12px; cursor:pointer; font-weight:750; transition:background .15s, border-color .15s, color .15s; }
       .remove-course:hover { background:#b42318; border-color:#b42318; color:#fff; }
       .complete-course { margin:9px 0 0 7px; border:1px solid #18794e; border-radius:8px; background:#fff; color:#18794e; padding:10px 12px; cursor:pointer; font-weight:750; transition:background .15s, border-color .15s, color .15s; }
-      .complete-course:hover { background:#18794e; color:#fff; }.calendar-conflict { color:#a63b10 !important; font-weight:700; margin-top:12px !important; }.calendar-storage-status { color:#647089; font-size:.76rem; margin-top:10px; min-height:1.1rem; }
-      .completed-course-list,.planned-course-list { display:grid; gap:10px; }.completed-course-record,.planned-course-record { padding:0; }.completed-course-record strong,.planned-course-record strong { display:block; color:#17213a; }.completed-course-record span,.planned-course-record span { display:block; color:#647089; font-size:.8rem; margin-top:2px; }.academic-record-divider { height:1px; background:#e8edf4; margin:18px 0; }.completed-course-select,.planned-course-record { width:100%; border:0; background:transparent; cursor:pointer; font:inherit; padding:0; text-align:left; }.completed-course-select:hover strong,.planned-course-record:hover strong { color:#1769c2; text-decoration:underline; text-underline-offset:2px; }.remove-completed-course { margin-top:8px; border:1px solid #b9c4d5; border-radius:6px; background:#fff; color:#17213a; padding:5px 7px; cursor:pointer; font-size:.76rem; font-weight:750; transition:background .15s, border-color .15s, color .15s; }.remove-completed-course:hover,.remove-record-detail:hover { background:#b42318; border-color:#b42318; color:#fff; }.record-search,.remove-record-detail { margin:10px 7px 0 0; border:1px solid #1769c2; border-radius:8px; background:#fff; color:#1769c2; padding:9px 11px; cursor:pointer; font-weight:750; transition:background .15s, border-color .15s, color .15s; }.record-search:hover { background:#1769c2; border-color:#1769c2; color:#fff; }.remove-record-detail { border-color:#b9c4d5; color:#17213a; }
-      .clear-planner { margin-top:12px; border:1px solid #b9c4d5; border-radius:7px; background:#fff; color:#17213a; padding:7px 9px; cursor:pointer; font-size:.78rem; font-weight:800; transition:background .15s, border-color .15s, color .15s; }.clear-planner:hover { background:#b42318; border-color:#b42318; color:#fff; }.clear-planner-dialog { width:min(540px,calc(100% - 28px)); border:1px solid #e8b4a7; border-radius:14px; color:#17213a; box-shadow:0 18px 55px #17213a44; padding:22px; }.clear-planner-dialog::backdrop { background:#17213a88; }.clear-planner-dialog h2 { margin:0 0 7px; }.clear-planner-dialog p { color:#536177; line-height:1.45; }.confirm-clear-planner { background:#b42318 !important; border-color:#b42318 !important; color:#fff !important; }.confirm-clear-planner:hover { background:#8f1b12 !important; border-color:#8f1b12 !important; }
-      .remove-taken-dialog { width:min(500px,calc(100% - 28px)); border:1px solid #cbd5e1; border-radius:14px; color:#17213a; box-shadow:0 18px 55px #17213a44; padding:22px; }.remove-taken-dialog::backdrop { background:#17213a88; }.remove-taken-dialog h2 { margin:0 0 7px; }.remove-taken-dialog p { color:#536177; line-height:1.45; }.confirm-remove-taken { background:#b42318 !important; border-color:#b42318 !important; color:#fff !important; }.confirm-remove-taken:hover { background:#8f1b12 !important; border-color:#8f1b12 !important; }
-      .degree-audit-summary { color:#536177; font-size:.83rem; line-height:1.4; }.degree-audit-list { display:grid; gap:7px; margin-top:11px; }.degree-audit-row { display:flex; justify-content:space-between; gap:10px; align-items:baseline; border-top:1px solid #e8edf4; padding-top:7px; font-size:.8rem; }.degree-audit-row strong { color:#17213a; }.degree-audit-status { font-weight:800; white-space:nowrap; }.degree-audit-status.fulfilled { color:#18794e; }.degree-audit-status.planned { color:#1769c2; }.degree-audit-status.remaining { color:#a63b10; }.degree-audit-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }.degree-audit-actions button { border:1px solid #1769c2; border-radius:7px; background:#fff; color:#1769c2; padding:7px 9px; cursor:pointer; font-size:.78rem; font-weight:800; }.degree-audit-actions button:hover { background:#edf5ff; }.elective-credit-form { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px; }.elective-credit-form label { display:grid; gap:4px; color:#536177; font-size:.75rem; font-weight:750; }.elective-credit-form input { min-width:0; border:1px solid #b9c4d5; border-radius:6px; padding:6px 7px; font:inherit; }.degree-audit-note { color:#647089; font-size:.75rem; line-height:1.4; margin:10px 0 0; }
-      .audit-course-search { appearance:none; border:0; background:transparent; color:#17213a; cursor:pointer; font:inherit; font-weight:800; padding:0; text-align:left; text-decoration:underline; text-underline-offset:2px; }.audit-course-search:hover { color:#1769c2; }
-      .readiness-summary { color:#536177; font-size:.82rem; line-height:1.4; }.readiness-list { display:grid; gap:9px; margin-top:12px; }.readiness-item { border-left:3px solid #7d8797; padding:7px 0 7px 9px; }.readiness-item strong,.readiness-item span { display:block; }.readiness-item span { color:#536177; font-size:.78rem; margin-top:2px; line-height:1.4; }.readiness-item.ready { border-color:#18794e; }.readiness-item.warning { border-color:#d97706; }.readiness-item.issue { border-color:#b42318; }.readiness-item a { color:#1769c2; font-size:.76rem; font-weight:750; }.refresh-readiness { margin-top:12px; border:1px solid #1769c2; border-radius:7px; background:#fff; color:#1769c2; padding:7px 9px; cursor:pointer; font-size:.78rem; font-weight:800; }.refresh-readiness:hover { background:#1769c2; color:#fff; }.readiness-note { color:#647089; font-size:.75rem; line-height:1.4; margin-top:10px; }
+      .complete-course:hover { background:#18794e; color:#fff; }.calendar-conflict { color:#a63b10 !important; font-weight:700; margin-top:12px !important; }.calendar-storage-status { color:#61766b; font-size:.76rem; margin-top:10px; min-height:1.1rem; }
+      .completed-course-list,.planned-course-list { display:grid; gap:10px; }.completed-course-record,.planned-course-record { padding:0; }.completed-course-record strong,.planned-course-record strong { display:block; color:#183b30; }.completed-course-record span,.planned-course-record span { display:block; color:#61766b; font-size:.8rem; margin-top:2px; }.academic-record-divider { height:1px; background:#e4ece2; margin:18px 0; }.completed-course-select,.planned-course-record { width:100%; border:0; background:transparent; cursor:pointer; font:inherit; padding:0; text-align:left; }.completed-course-select:hover strong,.planned-course-record:hover strong { color:#176449; text-decoration:underline; text-underline-offset:2px; }.remove-completed-course { margin-top:8px; border:1px solid #b7cbbd; border-radius:6px; background:#fff; color:#183b30; padding:5px 7px; cursor:pointer; font-size:.76rem; font-weight:750; transition:background .15s, border-color .15s, color .15s; }.remove-completed-course:hover,.remove-record-detail:hover { background:#b42318; border-color:#b42318; color:#fff; }.record-search,.remove-record-detail { margin:10px 7px 0 0; border:1px solid #176449; border-radius:8px; background:#fff; color:#176449; padding:9px 11px; cursor:pointer; font-weight:750; transition:background .15s, border-color .15s, color .15s; }.record-search:hover { background:#176449; border-color:#176449; color:#fff; }.remove-record-detail { border-color:#b7cbbd; color:#183b30; }
+      .clear-planner { margin-top:12px; border:1px solid #b7cbbd; border-radius:7px; background:#fff; color:#183b30; padding:7px 9px; cursor:pointer; font-size:.78rem; font-weight:800; transition:background .15s, border-color .15s, color .15s; }.clear-planner:hover { background:#b42318; border-color:#b42318; color:#fff; }.clear-planner-dialog { width:min(540px,calc(100% - 28px)); border:1px solid #e8b4a7; border-radius:14px; color:#183b30; box-shadow:0 18px 55px #183b3044; padding:22px; }.clear-planner-dialog::backdrop { background:#183b3088; }.clear-planner-dialog h2 { margin:0 0 7px; }.clear-planner-dialog p { color:#52695c; line-height:1.45; }.confirm-clear-planner { background:#b42318 !important; border-color:#b42318 !important; color:#fff !important; }.confirm-clear-planner:hover { background:#8f1b12 !important; border-color:#8f1b12 !important; }
+      .remove-taken-dialog { width:min(500px,calc(100% - 28px)); border:1px solid #cbdccf; border-radius:14px; color:#183b30; box-shadow:0 18px 55px #183b3044; padding:22px; }.remove-taken-dialog::backdrop { background:#183b3088; }.remove-taken-dialog h2 { margin:0 0 7px; }.remove-taken-dialog p { color:#52695c; line-height:1.45; }.confirm-remove-taken { background:#b42318 !important; border-color:#b42318 !important; color:#fff !important; }.confirm-remove-taken:hover { background:#8f1b12 !important; border-color:#8f1b12 !important; }
+      .degree-audit-summary { color:#52695c; font-size:.83rem; line-height:1.4; }.degree-audit-list { display:grid; gap:7px; margin-top:11px; }.degree-audit-row { display:flex; justify-content:space-between; gap:10px; align-items:baseline; border-top:1px solid #e4ece2; padding-top:7px; font-size:.8rem; }.degree-audit-row strong { color:#183b30; }.degree-audit-status { font-weight:800; white-space:nowrap; }.degree-audit-status.fulfilled { color:#18794e; }.degree-audit-status.planned { color:#176449; }.degree-audit-status.remaining { color:#a63b10; }.degree-audit-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }.degree-audit-actions button { border:1px solid #176449; border-radius:7px; background:#fff; color:#176449; padding:7px 9px; cursor:pointer; font-size:.78rem; font-weight:800; }.degree-audit-actions button:hover { background:#edf5eb; }.elective-credit-form { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px; }.elective-credit-form label { display:grid; gap:4px; color:#52695c; font-size:.75rem; font-weight:750; }.elective-credit-form input { min-width:0; border:1px solid #b7cbbd; border-radius:6px; padding:6px 7px; font:inherit; }.degree-audit-note { color:#61766b; font-size:.75rem; line-height:1.4; margin:10px 0 0; }
+      .audit-course-search { appearance:none; border:0; background:transparent; color:#183b30; cursor:pointer; font:inherit; font-weight:800; padding:0; text-align:left; text-decoration:underline; text-underline-offset:2px; }.audit-course-search:hover { color:#176449; }
+      .readiness-summary { color:#52695c; font-size:.82rem; line-height:1.4; }.readiness-list { display:grid; gap:9px; margin-top:12px; }.readiness-item { border-left:3px solid #7d8797; padding:7px 0 7px 9px; }.readiness-item strong,.readiness-item span { display:block; }.readiness-item span { color:#52695c; font-size:.78rem; margin-top:2px; line-height:1.4; }.readiness-item.ready { border-color:#18794e; }.readiness-item.warning { border-color:#d97706; }.readiness-item.issue { border-color:#b42318; }.readiness-item a { color:#176449; font-size:.76rem; font-weight:750; }.refresh-readiness { margin-top:12px; border:1px solid #176449; border-radius:7px; background:#fff; color:#176449; padding:7px 9px; cursor:pointer; font-size:.78rem; font-weight:800; }.refresh-readiness:hover { background:#176449; color:#fff; }.readiness-note { color:#61766b; font-size:.75rem; line-height:1.4; margin-top:10px; }
       .calendar-controls { display:flex; flex-wrap:wrap; gap:8px; align-items:end; }
-      .calendar-controls label { display:grid; gap:4px; color:#536177; font-size:.78rem; font-weight:700; }
-      .calendar-controls select { min-width:156px; border:1px solid #b9c4d5; border-radius:8px; background:#fff; color:#17213a; padding:8px 10px; font:inherit; }
-      .add-course { margin-top:12px; border:1px solid #b9c4d5; border-radius:8px; background:#fff; color:#17213a; padding:8px 10px; cursor:pointer; font-weight:750; transition:background .15s, border-color .15s, color .15s; }
+      .calendar-controls label { display:grid; gap:4px; color:#52695c; font-size:.78rem; font-weight:700; }
+      .calendar-controls select { min-width:156px; border:1px solid #b7cbbd; border-radius:8px; background:#fff; color:#183b30; padding:8px 10px; font:inherit; }
+      .add-course { margin-top:12px; border:1px solid #b7cbbd; border-radius:8px; background:#fff; color:#183b30; padding:8px 10px; cursor:pointer; font-weight:750; transition:background .15s, border-color .15s, color .15s; }
       .add-course:hover { background:#18794e; border-color:#18794e; color:#fff; }
-      .add-dialog { width:min(540px,calc(100% - 28px)); border:1px solid #cbd5e1; border-radius:14px; color:#17213a; box-shadow:0 18px 55px #17213a44; padding:22px; }
-      .add-dialog::backdrop { background:#17213a88; }
-      .add-dialog h2 { margin:0 0 6px; }.add-dialog p { color:#647089; margin:0 0 16px; }.add-dialog form { display:grid; gap:13px; }
-      .add-dialog label { display:grid; gap:5px; color:#536177; font-size:.82rem; font-weight:750; }.add-dialog label[hidden] { display:none; }.add-dialog select { border:1px solid #b9c4d5; border-radius:8px; background:#fff; color:#17213a; padding:9px 10px; font:inherit; }
-      .dialog-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:4px; }.dialog-actions button { border:1px solid #b9c4d5; border-radius:8px; background:#fff; color:#17213a; padding:9px 12px; cursor:pointer; font-weight:750; }.dialog-actions .confirm-add { background:#1769c2; border-color:#1769c2; color:#fff; }.dialog-actions .confirm-add:hover { background:#0b4d93; }
-      .conflict-dialog { width:min(650px,calc(100% - 28px)); border:1px solid #e8b4a7; border-radius:14px; color:#17213a; box-shadow:0 18px 55px #17213a44; padding:22px; }.conflict-dialog::backdrop { background:#17213a88; }.conflict-dialog h2 { margin:0 0 7px; }.conflict-dialog p { color:#647089; margin:0 0 14px; }.conflict-choice { display:grid; gap:6px; border-top:1px solid #e8edf4; padding:12px 0 0; margin-top:10px; color:#536177; font-size:.83rem; font-weight:750; }.conflict-choice select { border:1px solid #b9c4d5; border-radius:8px; background:#fff; color:#17213a; padding:9px 10px; font:inherit; }.solve-later { color:#a63b10 !important; }.confirm-conflict { background:#1769c2 !important; border-color:#1769c2 !important; color:#fff !important; }.event { position:relative; width:calc((100% - 8px) / var(--overlap-count, 1)); justify-self:start; transform:translateX(calc(var(--overlap-index, 0) * 100%)); }.event.has-conflict { box-shadow:inset 0 0 0 2px #b42318,0 1px 2px #1a223844; }.conflict-badge { position:absolute; right:3px; top:2px; color:#fff; font-size:.72rem; line-height:1; text-shadow:0 1px 2px #17213a; }
-      .search-pagination { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-top:14px; color:#165fbb; }.search-pagination[hidden] { display:none; }.search-pagination button { min-width:32px; border:1px solid #8db7e8; border-radius:6px; background:#fff; color:#165fbb; padding:5px 8px; cursor:pointer; font-weight:800; }.search-pagination button:hover,.search-pagination button.active { background:#165fbb; border-color:#165fbb; color:#fff; }.search-pagination button:disabled { cursor:not-allowed; opacity:.42; }.search-pagination button:disabled:hover { background:#fff; border-color:#8db7e8; color:#165fbb; }.search-pagination span { color:#536177; font-size:.8rem; margin-right:2px; }.course-description-toggle { align-self:flex-start; margin-top:1px; border:1px solid #1769c2; border-radius:6px; background:#1769c2; color:#fff; padding:4px 7px; cursor:pointer; font-size:.7rem; font-weight:750; }.course-description-toggle:hover { background:#0b4d93; border-color:#0b4d93; }.course-description { color:#526076; font-size:.78rem; line-height:1.4; margin:7px 0 0; }.sections-collapse { border-top:1px solid #e8edf5; margin-top:10px; padding-top:8px; color:#526076; font-size:.78rem; }.sections-collapse summary { color:#165fbb; cursor:pointer; font-weight:750; }.sections-collapse .result-section { margin-top:8px; }.result-card { display:flex; flex-direction:column; }.result-card > .add-course { align-self:flex-start; }
-      .result-card-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }.result-card-actions .add-course { margin-top:0; }.mark-course-taken { border:1px solid #b9c4d5; border-radius:8px; background:#fff; color:#17213a; padding:8px 10px; cursor:pointer; font-weight:750; transition:background .15s, border-color .15s, color .15s; }.mark-course-taken:hover { background:#d97706; border-color:#d97706; color:#fff; }.mark-course-taken.is-taken { background:#18794e; border-color:#18794e; color:#fff; font-size:1rem; line-height:1; padding:8px 12px; }.mark-course-taken.is-taken:hover { background:#12663f; border-color:#12663f; }
+      .add-dialog { width:min(540px,calc(100% - 28px)); border:1px solid #cbdccf; border-radius:14px; color:#183b30; box-shadow:0 18px 55px #183b3044; padding:22px; }
+      .add-dialog::backdrop { background:#183b3088; }
+      .add-dialog h2 { margin:0 0 6px; }.add-dialog p { color:#61766b; margin:0 0 16px; }.add-dialog form { display:grid; gap:13px; }
+      .add-dialog label { display:grid; gap:5px; color:#52695c; font-size:.82rem; font-weight:750; }.add-dialog label[hidden] { display:none; }.add-dialog select { border:1px solid #b7cbbd; border-radius:8px; background:#fff; color:#183b30; padding:9px 10px; font:inherit; }
+      .dialog-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:4px; }.dialog-actions button { border:1px solid #b7cbbd; border-radius:8px; background:#fff; color:#183b30; padding:9px 12px; cursor:pointer; font-weight:750; }.dialog-actions .confirm-add { background:#176449; border-color:#176449; color:#fff; }.dialog-actions .confirm-add:hover { background:#104b37; }
+      .conflict-dialog { width:min(650px,calc(100% - 28px)); border:1px solid #e8b4a7; border-radius:14px; color:#183b30; box-shadow:0 18px 55px #183b3044; padding:22px; }.conflict-dialog::backdrop { background:#183b3088; }.conflict-dialog h2 { margin:0 0 7px; }.conflict-dialog p { color:#61766b; margin:0 0 14px; }.conflict-choice { display:grid; gap:6px; border-top:1px solid #e4ece2; padding:12px 0 0; margin-top:10px; color:#52695c; font-size:.83rem; font-weight:750; }.conflict-choice select { border:1px solid #b7cbbd; border-radius:8px; background:#fff; color:#183b30; padding:9px 10px; font:inherit; }.solve-later { color:#a63b10 !important; }.confirm-conflict { background:#176449 !important; border-color:#176449 !important; color:#fff !important; }.event { position:relative; width:calc((100% - 8px) / var(--overlap-count, 1)); justify-self:start; transform:translateX(calc(var(--overlap-index, 0) * 100%)); }.event.has-conflict { box-shadow:inset 0 0 0 2px #b42318,0 1px 2px #183b3044; }.conflict-badge { position:absolute; right:3px; top:2px; color:#fff; font-size:.72rem; line-height:1; text-shadow:0 1px 2px #183b30; }
+      .search-pagination { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-top:14px; color:#176449; }.search-pagination[hidden] { display:none; }.search-pagination button { min-width:32px; border:1px solid #94bfa1; border-radius:6px; background:#fff; color:#176449; padding:5px 8px; cursor:pointer; font-weight:800; }.search-pagination button:hover,.search-pagination button.active { background:#176449; border-color:#176449; color:#fff; }.search-pagination button:disabled { cursor:not-allowed; opacity:.42; }.search-pagination button:disabled:hover { background:#fff; border-color:#94bfa1; color:#176449; }.search-pagination span { color:#52695c; font-size:.8rem; margin-right:2px; }.course-description-toggle { align-self:flex-start; margin-top:1px; border:1px solid #176449; border-radius:6px; background:#176449; color:#fff; padding:4px 7px; cursor:pointer; font-size:.7rem; font-weight:750; }.course-description-toggle:hover { background:#104b37; border-color:#104b37; }.course-description { color:#52695c; font-size:.78rem; line-height:1.4; margin:7px 0 0; }.sections-collapse { border-top:1px solid #e4ece2; margin-top:10px; padding-top:8px; color:#52695c; font-size:.78rem; }.sections-collapse summary { color:#176449; cursor:pointer; font-weight:750; }.sections-collapse .result-section { margin-top:8px; }.result-card { display:flex; flex-direction:column; }.result-card > .add-course { align-self:flex-start; }
+      .result-card-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }.result-card-actions .add-course { margin-top:0; }.mark-course-taken { border:1px solid #b7cbbd; border-radius:8px; background:#fff; color:#183b30; padding:8px 10px; cursor:pointer; font-weight:750; transition:background .15s, border-color .15s, color .15s; }.mark-course-taken:hover { background:#d97706; border-color:#d97706; color:#fff; }.mark-course-taken.is-taken { background:#18794e; border-color:#18794e; color:#fff; font-size:1rem; line-height:1; padding:8px 12px; }.mark-course-taken.is-taken:hover { background:#12663f; border-color:#12663f; }
     </style>
   </head>
   <body>
+    <svg class="brand-definitions" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="0" height="0">
+      <defs>
+        <linearGradient id="campus-green" x1="0" y1="0" x2="1" y2="1">
+          <stop stop-color="#217653" /><stop offset="1" stop-color="#103d31" />
+        </linearGradient>
+        <symbol id="course-campus-mark" viewBox="0 0 64 64">
+          <rect x="2" y="2" width="60" height="60" rx="17" fill="url(#campus-green)" />
+          <path d="M14 25 32 15l18 10" fill="none" stroke="#d4edb6" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M18 30v18h28V30M14 49h36" fill="none" stroke="#fffdf5" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+          <rect x="24" y="30" width="5" height="5" rx="1.3" fill="#d4edb6" />
+          <rect x="35" y="30" width="5" height="5" rx="1.3" fill="#d4edb6" />
+          <path d="m25 41 5 4 10-7" fill="none" stroke="#d4edb6" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+        </symbol>
+      </defs>
+    </svg>
     <header class="site-header">
       <div class="site-header-inner">
-        <a class="site-brand" href="#home" aria-label="UBC Course Planning Tool home" data-view="home">UBC Course Planning Tool</a>
+        <a class="site-brand" href="#home" aria-label="Course Campus home" data-view="home">
+          <svg class="brand-mark" aria-hidden="true" viewBox="0 0 64 64"><use href="#course-campus-mark" /></svg>
+          <span class="brand-wordmark">Course <span>Campus</span></span>
+        </a>
         <nav class="site-nav" aria-label="Planner navigation">
           <a class="home-link" href="#home" data-view="home" aria-current="page">Home</a>
           <a class="home-link" href="#calendar" data-view="calendar">Calendar</a>
@@ -56,7 +75,10 @@
       <header class="hero">
         <div>
           <p class="eyebrow">UBC · local planning dashboard</p>
-          <h1>UBC Course Planning Tool</h1>
+          <h1 class="brand-lockup" aria-label="Course Campus">
+            <svg class="brand-mark" aria-hidden="true" viewBox="0 0 64 64"><use href="#course-campus-mark" /></svg>
+            <span class="brand-wordmark">Course <span>Campus</span></span>
+          </h1>
           <p class="subhead">Search UBC courses, compare meeting options, and plan future terms using public reference data.</p>
         </div>
       </header>
@@ -65,7 +87,8 @@
         <strong>Planning data, not registration data.</strong> Times and open/closed status come from the public 2026–27 Course Search reference dataset. Reconfirm all details in Workday when 2027–28 opens.
       </section>
 
-      <section id="home-page" data-page="home" class="search-panel" aria-labelledby="search-title">
+      <section id="home-page" data-page="home" aria-labelledby="search-title">
+      <section class="search-panel" aria-labelledby="search-title">
         <div>
           <p class="eyebrow">Course finder</p>
           <h2 id="search-title">Find a course that fits</h2>
@@ -98,6 +121,8 @@
         <nav id="search-pagination" class="search-pagination" aria-label="Course result pages" hidden></nav>
         <div id="search-results" class="search-results" aria-live="polite"></div>
       </section>
+      <a class="calendar-shortcut" href="#calendar" data-view="calendar">View your class calendar!</a>
+      </section>
 
       <dialog id="add-course-dialog" class="add-dialog" aria-labelledby="add-course-title">
         <form id="add-course-form">
@@ -112,6 +137,18 @@
           <label for="add-course-plan">Add to plan<select id="add-course-plan" required></select></label>
           <p id="add-course-availability-note">Section availability and times are reference data. Confirm future offerings in Workday before registering.</p>
           <div class="dialog-actions"><button type="button" id="cancel-add-course">Cancel</button><button class="confirm-add" type="submit">Add to calendar</button></div>
+        </form>
+      </dialog>
+
+      <dialog id="change-meeting-dialog" class="add-dialog" aria-labelledby="change-meeting-title">
+        <form id="change-meeting-form">
+          <h2 id="change-meeting-title">Change meeting time</h2>
+          <p id="change-meeting-description"></p>
+          <label for="change-meeting-day">Meeting day<select id="change-meeting-day"><option>Mon</option><option>Tue</option><option>Wed</option><option>Thu</option><option>Fri</option></select></label>
+          <p>Choose a published section. Multi-day sections update all their meeting days. Required components stay in the same plan and term.</p>
+          <div id="change-meeting-options"></div>
+          <p id="change-meeting-status" role="status"></p>
+          <div class="dialog-actions"><button id="cancel-change-meeting" type="button">Cancel</button><button id="confirm-change-meeting" type="submit" disabled>Save meeting times</button></div>
         </form>
       </dialog>
 
@@ -161,7 +198,7 @@
             <button id="duplicate-schedule-plan" type="button">Duplicate</button>
             <button id="remove-schedule-plan" type="button">Remove plan</button>
           </div>
-          <p class="hint">Select an event for its section details.</p>
+          <p class="hint">Drag a class into a green outlined slot to change its published meeting time, or select an event for details.</p>
           <div class="calendar-scroll">
             <div id="calendar" class="calendar" role="grid" aria-label="Weekly course calendar" aria-live="polite"></div>
           </div>

@@ -1,4 +1,4 @@
-# UBC Course Planning Tool
+# Course Campus
 
 Local course-planning dashboard. It distinguishes lectures from discussion components and uses public UBC Course Search data as a planning reference. A basic search spans the public catalogue; Advanced Search begins with campus, then loads only that campus's undergraduate faculties, schools, programs, and specializations. BIE remains available as one supported Vancouver specialization. “Undecided” performs a faculty-level search without claiming a specialization requirement.
 
@@ -7,6 +7,10 @@ Local course-planning dashboard. It distinguishes lectures from discussion compo
 Home contains the course finder and **View all courses**, which browses the public catalog across both campuses and winter terms, nine results at a time. Calendar contains the weekly calendar, selected component, schedule scenarios, classes in calendar, and previously taken classes. UBC Ready contains registration readiness and transfer credits. Degree Audit has its own tab. All views share the same saved planner state, planning-data warning, and compact sources footer; switching tabs does not reload or reset your records. Named-course links in the audit and academic record return to Home and search that course.
 
 Degree Audit shares campus, faculty, specialization, year, and course-scope selections with the course finder. Its **Starting term** is a separate saved planning preference, supports winter and summer terms, and does not change course-search filters. Delivery mode remains only in the course finder.
+
+In Calendar, dragging a course shows green outlines at its published alternative times. The calendar expands to include early or evening options. Drop onto a single compatible section to move directly; all its published meeting days update, and linked components are retained. When multiple sections share the outlined time or another required component must change, **Change meeting time** opens to finish the choice. Dropping onto a day outside an outline opens the day-filtered menu; the same menu is available in Selected Component. Edits replace meeting components in the active plan only; cancelling a drag or dialog leaves records unchanged. Unavailable sections are excluded for the nearest term and shown as reference options for future planning. Conflicts use the existing solve-now/solve-later flow. The public reference dataset supports winter meeting lookups; summer edits show a message rather than inventing section times.
+
+Meeting edits can retain overlaps between a course's own lecture, discussion, or lab, as well as conflicts with other courses. Conflicting blocks appear side by side with warning signs and the normal solve-now/solve-later dialog. A direct drag changes the chosen component without changing another component's section or appending a second lecture. Solve Now offers section changes for internal conflicts; it does not delete required components to resolve them.
 
 ## Start from the terminal
 
