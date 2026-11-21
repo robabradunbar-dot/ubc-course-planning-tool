@@ -1,0 +1,11 @@
+{
+  "name": "course-campus",
+  "main": "worker.py",
+  "compatibility_date": "2026-11-21",
+  "compatibility_flags": ["python_workers"],
+  "workers_dev": true,
+  "assets": {
+    "directory": "./public",
+    "run_worker_first": ["/api/*"]
+  }
+}

@@ -87,6 +87,7 @@
         <strong>Planning data, not registration data.</strong> Times and open/closed status come from the public 2026–27 Course Search reference dataset. Reconfirm all details in Workday when 2027–28 opens.
       </section>
 
+      <p id="planner-save-alert" class="notice" role="alert" hidden></p>
       <section id="home-page" data-page="home" aria-labelledby="search-title">
       <section class="search-panel" aria-labelledby="search-title">
         <div>
@@ -128,8 +129,7 @@
         <form id="add-course-form">
           <div><h2 id="add-course-title">Add class to calendar</h2><p id="add-course-description">Choose an offering, time, and planning period.</p></div>
           <label for="add-course-version">Course offering<select id="add-course-version" required></select></label>
-          <label id="add-course-section-label" for="add-course-section">Lecture time and section<select id="add-course-section" required></select></label>
-          <label id="add-course-discussion-label" for="add-course-discussion" hidden>Discussion time and section<select id="add-course-discussion"></select></label>
+          <div id="add-course-components"></div>
           <label for="add-course-year">Planning year<select id="add-course-year" required></select></label>
           <label for="add-course-term">Add to term
             <select id="add-course-term" required><option value="s1">Summer Term 1 · May–June</option><option value="s2">Summer Term 2 · July–August</option><option value="t1">Winter Term 1 · September–December</option><option value="t2">Winter Term 2 · January–April</option></select>

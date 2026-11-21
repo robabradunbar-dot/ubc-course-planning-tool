@@ -5,5 +5,11 @@ Prompt.text
 README.md
 test_server.py
 ubc-course-planner-*.json
+**/ubc-course-planner-*.json
+ubc-course-planning-tool-*.json
+**/ubc-course-planning-tool-*.json
+planner-data/
 ubcschedule.json
+**/ubcschedule.json
 ubcschedulebackup.json
+**/ubcschedulebackup.json

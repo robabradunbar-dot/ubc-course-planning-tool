@@ -1,9 +1,11 @@
 """Local Course Campus server with a read-only UBC Course Search proxy."""
 from html import unescape
+from hashlib import sha256
+from hmac import compare_digest
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from socketserver import TCPServer
 from urllib.parse import parse_qs, urlencode, urljoin, urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPSHandler, HTTPRedirectHandler, Request, build_opener
 from concurrent.futures import ThreadPoolExecutor
 from collections import Counter, OrderedDict
 from functools import lru_cache
@@ -13,7 +15,8 @@ import re
 import ssl
 from datetime import datetime, timezone
 from pathlib import Path
-from threading import Lock
+from tempfile import NamedTemporaryFile
+from threading import Lock, RLock
 
 COURSE_SEARCH = "https://courses.students.ubc.ca/course-search"
 API = "https://courses.students.ubc.ca/jsonapi/node/section"
@@ -67,13 +70,24 @@ TERMS = {
     "t2": {"vancouver": "1454", "okanagan": "1458"},
 }
 DELIVERY_MODES = {"all": "All delivery modes", "in-person": "In person", "online": "Online", "hybrid": "Hybrid"}
+# Values published by the delivery selector in UBC Course Search.
+CATALOG_DELIVERY_IDS = {"in-person": "86", "online": "87", "hybrid": "88"}
 SEARCH_PAGE_SIZE = 9
 PLANNER_DATA_DIR = Path(os.environ.get("PLANNER_DATA_DIR") or Path(__file__).parent)
 SCHEDULE_FILE = PLANNER_DATA_DIR / "ubcschedule.json"
 SCHEDULE_BACKUP_FILE = PLANNER_DATA_DIR / "ubcschedulebackup.json"
 MAX_SCHEDULE_FILE_BYTES = 1_000_000
-SCHEDULE_FILE_LOCK = Lock()
+MAX_LEGACY_SCHEDULE_BYTES = 8_000_000
+SCHEDULE_FILE_LOCK = RLock()
 SEARCH_CANDIDATE_CACHE = OrderedDict()
+SEARCH_CACHE_LOCK = Lock()
+PUBLIC_ASSETS = {"/": "index.html", "/index.html": "index.html", "/app.js": "app.js", "/styles.css": "styles.css"}
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+PUBLIC_ORIGIN = os.environ.get("PLANNER_PUBLIC_ORIGIN", "").rstrip("/")
+UBC_FETCH_HOSTS = {
+    "courses.students.ubc.ca", "vancouver.calendar.ubc.ca", "okanagan.calendar.ubc.ca",
+    "www.ubc.ca", "ok.ubc.ca", "you.ubc.ca", "students.ubc.ca",
+}
 DAY_ALIASES = {
     "m": "Mon", "mon": "Mon", "monday": "Mon",
     "t": "Tue", "tu": "Tue", "tue": "Tue", "tues": "Tue", "tuesday": "Tue",
@@ -186,12 +200,36 @@ def academic_period(term, campus):
         raise ValueError("Choose a valid campus and winter term.")
     return TERMS[term][campus]
 
+def validate_upstream_url(url):
+    parsed = urlparse(url)
+    if (parsed.scheme != "https" or parsed.netloc.lower() not in UBC_FETCH_HOSTS):
+        raise ValueError("The requested URL is outside the supported UBC sources.")
+
+
+class UBCOnlyRedirects(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        validate_upstream_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+@lru_cache(maxsize=1)
+def upstream_opener():
+    return build_opener(HTTPSHandler(context=ssl.create_default_context()), UBCOnlyRedirects())
+
+
 def get(url):
+    validate_upstream_url(url)
     request = Request(url, headers={"User-Agent": "UBC-Course-Planner/1.0 (local planning tool)"})
-    # The macOS Python bundled in this workspace lacks a configured CA bundle.
-    # Requests are limited to public UBC pages and carry no credentials.
-    with urlopen(request, timeout=15, context=ssl._create_unverified_context()) as response:
-        return response.read()
+    with upstream_opener().open(request, timeout=15) as response:
+        body = response.read(8_000_001)
+    if len(body) > 8_000_000:
+        raise ValueError("The published UBC response is too large.")
+    return body
+
+
+def map_upstream(function, items, workers=6):
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        return list(executor.map(function, items))
 
 def text(value):
     # Keep adjacent table cells and tags from collapsing into one token.
@@ -200,29 +238,71 @@ def text(value):
 def read_local_schedule_file(path, label):
     """Read one bounded planner snapshot and reject malformed data."""
     try:
-        if path.stat().st_size > MAX_SCHEDULE_FILE_BYTES:
-            raise ValueError(f"{label} is larger than 1 MB.")
-        schedule = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        # Older releases indented JSON and escaped all non-ASCII characters.
+        with path.open("rb") as file:
+            raw = file.read(MAX_LEGACY_SCHEDULE_BYTES + 1)
+        if len(raw) > MAX_LEGACY_SCHEDULE_BYTES:
+            raise ValueError(f"{label} exceeds the legacy file limit.")
+        schedule = json.loads(raw.decode("utf-8"))
+        if len(schedule_bytes(schedule)) > MAX_SCHEDULE_FILE_BYTES:
+            raise ValueError(f"{label} contains more than 1 MB of planner data.")
+    except (OSError, ValueError, RecursionError) as error:
         raise ValueError(f"{label} is not valid JSON.") from error
-    if not isinstance(schedule, dict):
-        raise ValueError(f"{label} must contain a JSON object.")
     return schedule
+
+def schedule_bytes(schedule):
+    if not isinstance(schedule, dict):
+        raise ValueError("Schedule data must be a JSON object.")
+    return json.dumps(schedule, ensure_ascii=False, separators=(",", ":"), sort_keys=True, allow_nan=False).encode("utf-8")
+
+
+def schedule_revision(schedule):
+    return '"' + sha256(schedule_bytes(schedule)).hexdigest() + '"'
+
+
+class ScheduleChanged(ValueError):
+    pass
+
+
+def require_schedule_revision(expected):
+    if expected is not None:
+        current, _ = load_local_schedule_with_source()
+        if not compare_digest(expected.encode(), schedule_revision(current).encode()):
+            raise ScheduleChanged("Another tab changed the saved planner. Export your unsaved edits or reload the latest schedule.")
+
 
 def write_local_schedule_file(path, schedule):
     """Atomically write one planner snapshot without exposing partial JSON."""
+    snapshot = schedule_bytes(schedule)
+    if len(snapshot) > MAX_SCHEDULE_FILE_BYTES:
+        raise ValueError("The saved schedule cannot exceed 1 MB.")
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary_file = path.with_name(f".{path.name}.tmp")
-    temporary_file.write_text(json.dumps(schedule, indent=2) + "\n", encoding="utf-8")
-    temporary_file.replace(path)
+    with NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False) as file:
+        temporary_file = Path(file.name)
+        try:
+            file.write(snapshot)
+            file.flush()
+            os.fsync(file.fileno())
+            file.close()
+            temporary_file.replace(path)
+        finally:
+            temporary_file.unlink(missing_ok=True)
 
 def load_local_schedule_with_source():
     """Load the primary snapshot, falling back to the local recovery copy."""
+    with SCHEDULE_FILE_LOCK:
+        return _load_local_schedule_with_source()
+
+
+def _load_local_schedule_with_source():
     if SCHEDULE_FILE.exists():
         try:
             schedule = read_local_schedule_file(SCHEDULE_FILE, "ubcschedule.json")
             if not SCHEDULE_BACKUP_FILE.exists():
-                write_local_schedule_file(SCHEDULE_BACKUP_FILE, schedule)
+                try:
+                    write_local_schedule_file(SCHEDULE_BACKUP_FILE, schedule)
+                except OSError:
+                    pass
             return schedule, "primary"
         except ValueError:
             pass
@@ -243,11 +323,12 @@ def load_local_schedule():
     """Read the locally stored planner export without contacting any external service."""
     return load_local_schedule_with_source()[0]
 
-def save_local_schedule(schedule):
+def save_local_schedule(schedule, expected=None):
     """Back up the last good snapshot, then atomically replace the primary file."""
-    if not isinstance(schedule, dict):
-        raise ValueError("Schedule data must be a JSON object.")
+    if len(schedule_bytes(schedule)) > MAX_SCHEDULE_FILE_BYTES:
+        raise ValueError("The saved schedule cannot exceed 1 MB.")
     with SCHEDULE_FILE_LOCK:
+        require_schedule_revision(expected)
         try:
             previous_schedule = read_local_schedule_file(SCHEDULE_FILE, "ubcschedule.json")
         except ValueError:
@@ -258,9 +339,10 @@ def save_local_schedule(schedule):
             write_local_schedule_file(SCHEDULE_BACKUP_FILE, schedule)
         write_local_schedule_file(SCHEDULE_FILE, schedule)
 
-def restore_local_schedule_backup():
+def restore_local_schedule_backup(expected=None):
     """Replace the primary schedule with the last known-good disk backup."""
     with SCHEDULE_FILE_LOCK:
+        require_schedule_revision(expected)
         backup = read_local_schedule_file(SCHEDULE_BACKUP_FILE, "ubcschedulebackup.json")
         write_local_schedule_file(SCHEDULE_FILE, backup)
         return backup
@@ -652,10 +734,12 @@ def parse_catalog_cards(page):
             })
     return records
 
-def catalog_courses(query, term, campus, resolved_subject=None, limit=None):
+def catalog_courses(query, term, campus, resolved_subject=None, limit=None, delivery="all"):
     """Fetch every Course Search card matching a query at one campus and term."""
     resolved_subject = resolved_subject if resolved_subject is not None else resolve_subject(query, campus)[0]
     params = build_search_params(query, term, campus, resolved_subject["id"] if resolved_subject else None)
+    if delivery != "all":
+        params["delivery_mode"] = CATALOG_DELIVERY_IDS[delivery]
 
     first_page = get(f"{COURSE_SEARCH}?{urlencode({**params, 'page': 0})}").decode("utf-8", "replace")
     count_match = re.search(r"Displaying\s+\d+\s+-\s+\d+\s+of\s+(\d+)\s+courses", first_page)
@@ -684,8 +768,7 @@ def catalog_browse_page(term, campus, page=0):
 def browse_all_courses(page):
     """Map a nine-course app page onto paginated campus/term catalogs."""
     searches = [(term, campus) for campus in CAMPUSES for term in TERMS]
-    with ThreadPoolExecutor(max_workers=len(searches)) as executor:
-        first_pages = list(executor.map(lambda pair: catalog_browse_page(pair[0], pair[1], 0), searches))
+    first_pages = map_upstream(lambda pair: catalog_browse_page(pair[0], pair[1], 0), searches, len(searches))
     total = sum(count for _, count in first_pages)
     page_count = max(1, (total + SEARCH_PAGE_SIZE - 1) // SEARCH_PAGE_SIZE)
     page = min(page, page_count)
@@ -711,11 +794,10 @@ def browse_all_courses(page):
 def broad_search_courses(query):
     """Return an unconstrained catalog search across both UBC campuses and terms."""
     searches = [(term, campus) for campus in CAMPUSES for term in TERMS]
-    with ThreadPoolExecutor(max_workers=len(searches)) as executor:
-        result_sets = executor.map(lambda item: catalog_courses(query, item[0], item[1]), searches)
-        return [(course, term, campus) for (term, campus), courses in zip(searches, result_sets) for course in courses]
+    result_sets = map_upstream(lambda item: catalog_courses(query, item[0], item[1]), searches, len(searches))
+    return [(course, term, campus) for (term, campus), courses in zip(searches, result_sets) for course in courses]
 
-def close_match_groups(subjects, terms, campus, limit=12):
+def close_match_groups(subjects, terms, campus, limit=12, delivery="all"):
     """Find a small, campus-specific set of related courses after a zero result."""
     matches, seen = [], set()
     for subject in subjects:
@@ -725,14 +807,15 @@ def close_match_groups(subjects, terms, campus, limit=12):
             remaining = limit - len(matches)
             if remaining <= 0:
                 return matches
-            for course in catalog_courses(subject["name"], term, campus, subject, remaining):
+            filters = {"delivery": delivery} if delivery != "all" else {}
+            for course in catalog_courses(subject["name"], term, campus, subject, remaining, **filters):
                 key = (course["code"], term, campus)
                 if key not in seen:
                     seen.add(key)
                     matches.append((course, term, campus))
     return matches
 
-def search_courses(query, term, program, year, specialization="", scope="required", specialization_name="", campus="vancouver"):
+def search_courses(query, term, program, year, specialization="", scope="required", specialization_name="", campus="vancouver", delivery="all"):
     allowed_courses, label, requirements_url = program_courses(program, year, specialization, specialization_name, campus)
     if scope not in ("required", "field", "all"):
         raise ValueError("Choose required courses, other discipline courses, or all discipline courses.")
@@ -750,7 +833,8 @@ def search_courses(query, term, program, year, specialization="", scope="require
         matching_codes = [code for code in relevant_codes if re.search(rf"\s{re.escape(requested_number)}[A-Z]?$", code)]
         if scope == "required" and not matching_codes:
             return [], label, requirements_url
-    results = catalog_courses(query, term, campus, resolved_subject)
+    filters = {"delivery": delivery} if delivery != "all" else {}
+    results = catalog_courses(query, term, campus, resolved_subject, **filters)
     if allowed_courses is None:
         return results, label, requirements_url
     filtered = filter_courses_by_scope(results, scope, allowed_courses, all_requirement_codes, campus)
@@ -809,13 +893,13 @@ def matching_delivery_sections(section_set, delivery):
 
 def courses_with_sections(grouped_courses, delivery):
     """Attach visible matching sections to catalogue cards."""
-    with ThreadPoolExecutor(max_workers=6) as executor:
-        section_sets = executor.map(lambda item: sections(item[0]["id"], item[1], item[2]), grouped_courses)
-        return [
-            {**course, "term": course_term, "campus": CAMPUSES[course_campus]["label"], "sections": filtered_sections}
-            for (course, course_term, course_campus), section_set in zip(grouped_courses, section_sets)
-            if (filtered_sections := matching_delivery_sections(section_set, delivery))
-        ]
+    section_sets = map_upstream(lambda item: sections(item[0]["id"], item[1], item[2]), grouped_courses)
+    return [
+        {**course, "term": course_term, "campus": CAMPUSES[course_campus]["label"], "sections": filtered_sections,
+         **({"bookingSections": section_set} if filtered_sections != section_set else {})}
+        for (course, course_term, course_campus), section_set in zip(grouped_courses, section_sets)
+        if (filtered_sections := matching_delivery_sections(section_set, delivery))
+    ]
 
 def canonical_calendar_course_code(value, campus):
     """Normalize a course reference for a campus Calendar subject page."""
@@ -871,14 +955,25 @@ def calendar_course_registration_details(code, campus="vancouver"):
 
 def cache_search_candidates(key, build):
     """Keep catalog cards in memory so later result pages fetch only sections."""
-    if key in SEARCH_CANDIDATE_CACHE:
-        SEARCH_CANDIDATE_CACHE.move_to_end(key)
-        return SEARCH_CANDIDATE_CACHE[key]
+    with SEARCH_CACHE_LOCK:
+        if key in SEARCH_CANDIDATE_CACHE:
+            SEARCH_CANDIDATE_CACHE.move_to_end(key)
+            return SEARCH_CANDIDATE_CACHE[key]
     value = build()
-    SEARCH_CANDIDATE_CACHE[key] = value
-    if len(SEARCH_CANDIDATE_CACHE) > 32:
-        SEARCH_CANDIDATE_CACHE.popitem(last=False)
+    with SEARCH_CACHE_LOCK:
+        SEARCH_CANDIDATE_CACHE[key] = value
+        if len(SEARCH_CANDIDATE_CACHE) > 32:
+            SEARCH_CANDIDATE_CACHE.popitem(last=False)
     return value
+
+
+def search_result_page(grouped_courses, delivery, page):
+    total = len(grouped_courses)
+    page_count = max(1, (total + SEARCH_PAGE_SIZE - 1) // SEARCH_PAGE_SIZE)
+    page = min(page, page_count)
+    start = (page - 1) * SEARCH_PAGE_SIZE
+    visible = grouped_courses[start:start + SEARCH_PAGE_SIZE]
+    return courses_with_sections(visible, delivery), total, page, page_count
 
 def search_candidates(query, term, program, specialization, specialization_name, year, scope, campus, delivery, advanced):
     """Build and cache catalog candidates without eagerly fetching every section."""
@@ -890,7 +985,7 @@ def search_candidates(query, term, program, specialization, specialization_name,
             grouped_courses, label, requirements_url = [], None, None
             _, subject_suggestions = resolve_subject(query, campus)
             for course_term in course_terms:
-                courses, label, requirements_url = search_courses(query, course_term, program, year, specialization, scope, specialization_name, campus)
+                courses, label, requirements_url = search_courses(query, course_term, program, year, specialization, scope, specialization_name, campus, delivery)
                 grouped_courses.extend((course, course_term, campus) for course in courses)
             scope_label = {"required": "Required courses", "field": "Other courses in this discipline", "all": "All courses in this discipline"}[scope]
             return tuple(grouped_courses), label, requirements_url, scope_label, tuple(subject_suggestions), course_terms, campus, delivery, year
@@ -925,11 +1020,55 @@ class LocalThreadingHTTPServer(ThreadingHTTPServer):
         self.server_name, self.server_port = self.server_address[:2]
 
 class Handler(SimpleHTTPRequestHandler):
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        host = self.headers.get("Host", "")
+        public_host = urlparse(PUBLIC_ORIGIN).netloc
+        try:
+            address = urlparse("//" + host)
+            port = address.port
+        except ValueError:
+            self.send_error(403, "Unrecognized planner host.")
+            return False
+        local_host = address.hostname in LOCAL_HOSTS and host in {
+            name + (f":{port}" if port is not None else "")
+            for name in ("localhost", "127.0.0.1", "[::1]")
+        }
+        proxy_host = bool(public_host and host == public_host)
+        if not (local_host or proxy_host):
+            self.send_error(403, "Unrecognized planner host.")
+            return False
+        origin = self.headers.get("Origin")
+        allowed_origins = {f"http://{host}"} if local_host else set()
+        if PUBLIC_ORIGIN:
+            allowed_origins.add(PUBLIC_ORIGIN)
+        if urlparse(self.path).path.startswith("/api/") and (
+            self.headers.get("Sec-Fetch-Site") in {"cross-site", "same-site"}
+            or (origin is not None and origin not in allowed_origins)
+        ):
+            self.send_error(403, "Planner API requests must come from the planner page.")
+            return False
+        return True
+
+    def send_head(self):
+        asset = PUBLIC_ASSETS.get(urlparse(self.path).path)
+        if asset is None:
+            self.send_error(404, "Unknown planner page.")
+            return None
+        self.path = "/" + asset
+        return super().send_head()
+
+    def translate_path(self, path):
+        return str(Path(__file__).parent / PUBLIC_ASSETS[urlparse(path).path])
+
     def address_string(self):
         """Log local client addresses without a blocking reverse-DNS lookup."""
         return self.client_address[0]
 
     def end_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "script-src 'self'; object-src 'none'; base-uri 'self'")
         # The frontend controls search rendering. Never let a browser retain an
         # older app.js or stylesheet after the local server has been restarted.
         if urlparse(self.path).path in ("/", "/index.html", "/app.js", "/styles.css"):
@@ -978,9 +1117,8 @@ class Handler(SimpleHTTPRequestHandler):
         if parsed.path == "/api/schedule":
             try:
                 schedule, source = load_local_schedule_with_source()
-                body = json.dumps(schedule).encode()
-                self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Cache-Control", "no-store"); self.send_header("X-UBC-Schedule-Source", source); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
-            except ValueError as error:
+                self.send_schedule_response(schedule, schedule, source)
+            except (ValueError, OSError) as error:
                 self.send_error(500, str(error))
             return
         if parsed.path == "/api/faculties":
@@ -1034,8 +1172,7 @@ class Handler(SimpleHTTPRequestHandler):
                 self.send_error(400, "Provide up to 40 valid course codes for one campus.")
                 return
             try:
-                with ThreadPoolExecutor(max_workers=min(6, len(codes))) as executor:
-                    results = list(executor.map(lambda course: calendar_course_registration_details(course, campus), codes))
+                results = map_upstream(lambda course: calendar_course_registration_details(course, campus), codes, min(6, len(codes)))
                 body = json.dumps({"campus": campus, "courses": results}).encode()
                 self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Cache-Control", "no-store"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
             except Exception as error:
@@ -1071,12 +1208,9 @@ class Handler(SimpleHTTPRequestHandler):
                 result, close_courses = courses_with_sections(grouped_courses, delivery), []
             else:
                 grouped_courses, label, requirements_url, scope_label, subject_suggestions, course_terms, campus, delivery, year = search_candidates(query, term, program, specialization, specialization_name, year, scope, campus, delivery, advanced)
-                page_count = max(1, (len(grouped_courses) + SEARCH_PAGE_SIZE - 1) // SEARCH_PAGE_SIZE)
-                page = min(page, page_count)
-                start = (page - 1) * SEARCH_PAGE_SIZE
-                result = courses_with_sections(grouped_courses[start:start + SEARCH_PAGE_SIZE], delivery)
-                close_courses = courses_with_sections(close_match_groups(subject_suggestions, course_terms, campus)[:SEARCH_PAGE_SIZE], delivery) if advanced and page == 1 and not grouped_courses else []
-                total = len(grouped_courses) or len(close_courses)
+                result, total, page, page_count = search_result_page(grouped_courses, delivery, page)
+                close_courses = courses_with_sections(close_match_groups(subject_suggestions, course_terms, campus, limit=SEARCH_PAGE_SIZE, delivery=delivery), delivery) if advanced and page == 1 and not total else []
+                total = total or len(close_courses)
             if close_courses:
                 page_count = 1
             campus_label = "Both campuses" if campus == "all" else CAMPUSES[campus]["label"]
@@ -1097,30 +1231,63 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception as error:
             self.send_error(502, f"UBC Course Search could not be reached: {error}")
 
+    def send_schedule_response(self, schedule, payload, source=None):
+        body = schedule_bytes(payload)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("ETag", schedule_revision(schedule))
+        if source is not None:
+            self.send_header("X-UBC-Schedule-Source", source)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_PUT(self):
         if urlparse(self.path).path != "/api/schedule":
             self.send_error(404, "Unknown local storage endpoint.")
             return
+        expected = self.headers.get("If-Match")
+        if not expected:
+            self.send_error(428, "Load the current schedule before saving it.")
+            return
+        if self.headers.get_content_type() != "application/json":
+            self.send_error(415, "Use application/json for schedule updates.")
+            return
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if length <= 0 or length > MAX_SCHEDULE_FILE_BYTES:
-                raise ValueError("Schedule updates must be between 1 byte and 1 MB.")
+            if length > MAX_SCHEDULE_FILE_BYTES:
+                self.send_error(413, "Schedule updates cannot exceed 1 MB.")
+                return
+            if length <= 0:
+                raise ValueError("Schedule updates must include a JSON object.")
             schedule = json.loads(self.rfile.read(length).decode("utf-8"))
-            save_local_schedule(schedule)
-            body = b'{"saved":true}'
-            self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Cache-Control", "no-store"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
-        except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as error:
+            save_local_schedule(schedule, expected)
+            self.send_schedule_response(schedule, {"saved": True})
+        except ScheduleChanged as error:
+            self.send_error(412, str(error))
+        except (ValueError, RecursionError) as error:
             self.send_error(400, str(error))
+        except OSError:
+            self.send_error(500, "Could not write the local schedule.")
 
     def do_POST(self):
         if urlparse(self.path).path != "/api/schedule/restore-backup":
             self.send_error(404, "Unknown local storage endpoint.")
             return
+        expected = self.headers.get("If-Match")
+        if not expected:
+            self.send_error(428, "Load the current schedule before restoring it.")
+            return
         try:
-            body = json.dumps(restore_local_schedule_backup()).encode()
-            self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Cache-Control", "no-store"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+            schedule = restore_local_schedule_backup(expected)
+            self.send_schedule_response(schedule, schedule)
+        except ScheduleChanged as error:
+            self.send_error(412, str(error))
         except ValueError as error:
             self.send_error(400, str(error))
+        except OSError:
+            self.send_error(500, "Could not write the restored schedule.")
 
 if __name__ == "__main__":
     host = os.environ.get("PLANNER_HOST", "127.0.0.1")

@@ -6,6 +6,7 @@ planner_python="${PLANNER_PYTHON:-python3}"
 "$planner_python" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else "Python 3.10+ is required.")'
 export PLANNER_HOST=127.0.0.1
 export PLANNER_PORT="${PLANNER_PORT:-8000}"
+export PLANNER_PUBLIC_ORIGIN="${PLANNER_PUBLIC_ORIGIN:-https://open.jupyter.ubc.ca}"
 export PLANNER_DATA_DIR="${PLANNER_DATA_DIR:-$PWD/planner-data}"
 export PYTHONUNBUFFERED=1
 

@@ -52,6 +52,7 @@ class JupyterProxyTests(unittest.TestCase):
                 def do_PUT(self):
                     self.rfile.read(int(self.headers.get("Content-Length", "0")))
                     self.send_response(200)
+                    self.send_header("ETag", '"fixture"')
                     self.send_header("Content-Length", "2")
                     self.end_headers()
                     self.wfile.write(b"{}")
@@ -122,6 +123,8 @@ class JupyterProxyTests(unittest.TestCase):
                             "requirementsUrl": "https://courses.students.ubc.ca/course-search", "term": "auto", "year": "",
                         }).encode()
                         self.send_response(200)
+                        if path.endswith("/api/schedule"):
+                            self.send_header("ETag", '"fixture"')
                         self.send_header("Content-Type", "application/json")
                         self.send_header("Content-Length", str(len(body)))
                         self.end_headers()
@@ -424,6 +427,101 @@ window.addEventListener('load', async () => {
   check(conflictDialog.open && JSON.stringify(dragEntry.selectedSections[0]) === preservedLecture, 'Moving the discussion onto the lecture must keep the lecture unchanged');
   check(dragPlan.entries.length === 1 && dragEntry.selectedSections.length === 2 && JSON.stringify(backup.entries[0].selectedSections) === originalMeetings, 'Repeated component moves must not append lectures or alter backup plans');
   document.querySelector('#solve-later').click();
+
+  const plainText = '<em data-review-marker>Literal course text</em>';
+  const importedPlanner = defaultPlannerStore();
+  importedPlanner.calendar.selectedPeriod = {sessionYear: currentYear + 1, term: 't1'};
+  window.confirm = () => true;
+  await importPlannerData(new File([JSON.stringify(importedPlanner)], 'planner.json', {type:'application/json'}));
+  await diskWriteQueue;
+  check(!plansForPeriod().length, 'An empty imported planner must stay empty');
+  showPlannerPage('home');
+  const lecture = {section:'001',component:'Lecture',days:['Mon'],start:'09:00',end:'10:00',status:'Open',delivery:'In person'};
+  const discussion = {...lecture, section:'D01', component:'Discussion', days:['Tue']};
+  const lab = {...lecture, section:'L01', component:'Laboratory', days:['Wed'], delivery:'Online'};
+  const course = {id:'fixture-course',code:'TEST_V 106',title:plainText,campus:'Vancouver',term:'t1',sections:[lecture, discussion],
+    bookingSections:[lecture, {...lecture, section:'002', days:['Tue']}, discussion, lab]};
+  renderSearch([course]);
+  check(searchResults.querySelector('p').textContent.startsWith(plainText) && !searchResults.querySelector('[data-review-marker]'), 'Catalogue text must render literally');
+  const addButton = searchResults.querySelector('.add-course');
+  addButton.click();
+  document.querySelector('#cancel-add-course').click();
+  check(!plansForPeriod().length, 'Cancel must not create an empty schedule plan');
+  addButton.click();
+  change('#add-course-year', String(currentYear + 2));
+  change('#add-course-term', 't2');
+  const chooseAddedSections = lectureIndex => {
+    const fields = [...addCourseComponents.querySelectorAll('select')];
+    check(fields.length === 3 && fields.every(field => field.required), 'Lecture, discussion, and lab all need selections, including across delivery modes');
+    fields.forEach((field, index) => {
+      field.value = String([lectureIndex,2,3][index]);
+      field.dispatchEvent(new Event('change'));
+    });
+  };
+  check(addCourseSubmit.disabled, 'Do not enable save until all components are chosen');
+  const nativeScrollIntoView = Element.prototype.scrollIntoView;
+  const scrolledTo = [];
+  Element.prototype.scrollIntoView = function(options) {
+    scrolledTo.push(this);
+    return nativeScrollIntoView.call(this, options);
+  };
+  chooseAddedSections(0); addCourseForm.requestSubmit();
+  check(activePlanEntries()[0]?.selectedSections.map(part => part.section).join(',') === '001,D01,L01', 'Adding a class must save all chosen components');
+  const addedId = activePlanEntries()[0]?.id;
+  check(!addDialog.open && visible('#calendar-page') && location.hash === '#calendar', 'Adding a class must close the picker and open Calendar');
+  check(activeYear === currentYear + 2 && activeTerm === 't2', 'Calendar must open to the year and term chosen in the picker');
+  check(scrolledTo.at(-1)?.dataset.entryId === addedId && document.activeElement === scrolledTo.at(-1), 'Calendar must scroll and focus the class just added');
+  check([...calendar.querySelectorAll('.recently-added')].length === 3, 'Every displayed component should briefly highlight');
+  await new Promise(resolve => setTimeout(resolve, 2600));
+  check(!calendar.querySelector('.recently-added'), 'The highlight should disappear after a short interval');
+  showPlannerPage('home');
+  addButton.click();
+  check(addCourseSubmit.textContent.includes('Replace'), 'Rebooking must show that existing sections are replaced');
+  chooseAddedSections(1); addCourseForm.requestSubmit();
+  const savedCourse = activePlanEntries()[0];
+  check(activePlanEntries().length === 1 && savedCourse.selectedSections.map(part => part.section).join(',') === '002,D01,L01', 'Rebooking must replace the old lecture instead of duplicating it');
+  check(visible('#calendar-page') && !addDialog.open && conflictDialog.open && !calendar.querySelector('.recently-added'), 'Keep the conflict prompt active after switching to Calendar');
+  solveLaterButton.click();
+  check(scrolledTo.at(-1)?.dataset.entryId === addedId && calendar.querySelector('.recently-added.has-conflict'), 'Reveal overlapping meetings after the user closes the conflict prompt');
+  Element.prototype.scrollIntoView = nativeScrollIntoView;
+  newSchedulePlanButton.click(); newSchedulePlanButton.click();
+  const planB = plansForPeriod().find(plan => plan.name === 'Plan B');
+  removeSchedulePlan(planB.id);
+  newSchedulePlanButton.click();
+  check(plansForPeriod().length === 3 && activePlanForPeriod().name === 'Plan B', 'Creating a plan after deleting B must use the free name');
+  activateSchedulePlan(plansForPeriod()[0].id);
+  plannerStore.completedCourses.push({id:'completed-record',course:{code:'TEST 100',canonicalCode:'TEST_V 100',title:plainText,campus:'vancouver'},attempts:[]});
+  renderCompletedCourses(); showCompletedCourseDetail('completed-record');
+  check(details.textContent.includes(plainText) && !document.querySelector('[data-review-marker]'), 'Academic-record text must render literally');
+  registrationDetailCache.set(savedCourse.course.canonicalCode, {available:true, prerequisite:'TEST 100 and TEST 101', prerequisiteCodes:['TEST_V 100','TEST_V 101'], corequisite:'TEST 100 and TEST 102', corequisiteCodes:['TEST_V 100','TEST_V 102']});
+  renderRegistrationReadiness();
+  const relatedChecks = [...registrationReadinessPanel.querySelectorAll('.readiness-item')].filter(row => /: (pre|co)requisite/.test(row.textContent));
+  check(relatedChecks.length === 2 && relatedChecks.every(row => row.classList.contains('warning')), 'A partial prerequisite or corequisite match must stay in review');
+  renderSearch([], [], 1, 2);
+  check(!searchPagination.hidden && !searchPagination.querySelector('[data-direction="next"]').disabled, 'An empty catalogue page must not conceal later pages');
+  await diskWriteQueue;
+
+  const originalFetch = window.fetch;
+  const writes = [];
+  window.fetch = async (url, options) => {
+    if (options?.method === 'PUT') {
+      writes.push('save');
+      await new Promise(resolve => setTimeout(resolve, 50));
+      return new Response('{}', {headers:{ETag:'"after-save"'}});
+    }
+    if (options?.method === 'POST') {
+      writes.push(options.headers['If-Match']);
+      return new Response('{}', {headers:{ETag:'"after-restore"'}});
+    }
+    return originalFetch(url, options);
+  };
+  persistPlannerStore();
+  await restorePlannerBackup();
+  check(writes.join(',') === 'save,"after-save"' && diskRevision === '"after-restore"', 'Restore must wait for the queued save and use its revision');
+  window.fetch = async () => new Response('', {status:412});
+  persistPlannerStore(); await diskWriteQueue;
+  check(!saveAlert.hidden && saveAlert.textContent.includes('Export your unsaved edits'), 'A stale save must surface recovery instructions');
+  window.fetch = originalFetch;
   const output = document.createElement('pre'); output.id = 'navigation-test';
   output.textContent = failures.length ? failures.join('; ') : 'NAVIGATION PASS'; document.body.append(output);
 });

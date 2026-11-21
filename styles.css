@@ -81,6 +81,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .audit-page { grid-template-columns:minmax(0,1fr); }
 .audit-filter-help { font-size:.82rem; margin-bottom:14px; }
 .event[draggable="true"] { cursor:grab; }
+.event.recently-added { outline:3px solid #ffda80; outline-offset:-5px; }
+#details h2.recently-added { background:#fff2c6; border-radius:4px; }
 .event.dragging { opacity:.5; }
 .calendar-slot { position:absolute; z-index:6; border:2px solid #23815b; border-radius:6px; background:#d9eddcbb; color:#154e39; font-size:.67rem; line-height:1.15; font-weight:750; padding:3px; overflow:hidden; pointer-events:auto; }
 .calendar-slot:hover { background:#b9dcbadd; border-color:#104b37; }
@@ -92,6 +94,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .academic-plan-group > div { margin-top:10px; }
 #change-meeting-options { display:grid; gap:12px; }
 #change-meeting-options label { display:grid; gap:5px; }
+#add-course-components { display:grid; gap:12px; }
 #change-meeting-options select { width:100%; min-width:0; }
 .transfer-credit-form [hidden] { display:none !important; }
 .transfer-credit-form .transfer-lookup-status,.transfer-credit-form .transfer-manual-entry { grid-column:1 / -1; }

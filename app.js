@@ -14,6 +14,23 @@ const canonicalCourseCode = (code, campus = "vancouver") => {
   return /_[VO]\s+\d/.test(value) ? value : value.replace(/^([A-Z&]+)\s+(\d)/, `$1_${campus === "okanagan" ? "O" : "V"} $2`);
 };
 const normalizedCredits = value => { const credits = Number(value); return Number.isFinite(credits) && credits > 0 && credits <= 60 ? credits : null; };
+const HTML_ENTITIES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+function escapeHTML(value) {
+  return String(value ?? "").replace(/[&<>"']/g, character => HTML_ENTITIES[character]);
+}
+
+function appendUBCLink(container, value, label) {
+  let url;
+  try { url = new URL(value); }
+  catch { return; }
+  if (url.protocol !== "https:" || url.username || url.password || url.port || !(url.hostname === "ubc.ca" || url.hostname.endsWith(".ubc.ca"))) return;
+  const link = document.createElement("a");
+  link.href = url.href;
+  link.target = "_blank";
+  link.rel = "noreferrer";
+  link.textContent = label;
+  container.append(link);
+}
 function validComponent(value) {
   return value && typeof value === "object" && typeof value.section === "string" && typeof value.type === "string" && Array.isArray(value.days);
 }
@@ -154,7 +171,15 @@ function showPlannerPage(view, updateHistory = true) {
   document.title = `Course Campus · ${names[view]}`;
   if (view === "calendar") renderCalendar();
 }
-let diskWriteQueue = Promise.resolve();
+let diskWriteQueue = Promise.resolve(), diskRevision = null, diskSaveConflict = false, plannerEditGeneration = 0;
+const browserPlannerMode = document.querySelector('meta[name="planner-storage"]')?.content === "browser";
+const browserPlannerKey = "course-campus-hosted-planner-v1";
+const saveAlert = document.querySelector("#planner-save-alert");
+function showSaveAlert(message = "") {
+  saveAlert.textContent = message;
+  saveAlert.hidden = !message;
+  if (message) calendarStorageStatus.textContent = message;
+}
 const transferStatus = document.querySelector("#transfer-lookup-status"), transferFields = transferCreditForm.elements;
 let transferRules = [], transferSuggestion = null, transferLookupRevision = 0, transferLookupTimer, transferApplicationEdited = false;
 const transferTableCache = new Map();
@@ -183,7 +208,7 @@ function transferIsExam() { return ["AP", "IB", "A-level"].includes(transferFiel
 function transferMessage(message, sourceUrl = "", publishedRule = "") {
   transferStatus.textContent = message;
   if (publishedRule) { const paragraph = document.createElement("span"); paragraph.textContent = ` ${publishedRule}`; transferStatus.append(paragraph); }
-  if (sourceUrl && /^https:\/\/you\.ubc\.ca\//.test(sourceUrl)) { const link = document.createElement("a"); link.href = sourceUrl; link.target = "_blank"; link.rel = "noreferrer"; link.textContent = "View UBC’s published exam-credit rule ↗"; transferStatus.append(link); }
+  appendUBCLink(transferStatus, sourceUrl, "View UBC’s published exam-credit rule ↗");
 }
 function transferMatch() {
   const normalize = value => value.toLowerCase().replace(/^(?:ap|ib|a-level)\s+/, "").replace(/[^a-z0-9]+/g, " ").trim();
@@ -294,26 +319,58 @@ transferFields.originalCourse.addEventListener("input", () => {
 });
 transferFields.application.addEventListener("change", () => { transferApplicationEdited = true; });
 for (const name of ["ubcEquivalent", "credits"]) transferFields[name].addEventListener("input", updateTransferApplicationRecommendation);
+
+function browserPlannerRequest(action, snapshot) {
+  // Serialize revision checks and one-key updates across tabs of this origin.
+  if (!navigator.locks) throw new Error("Use a browser that supports local planner saves over HTTPS.");
+  return navigator.locks.request(browserPlannerKey, () => {
+    const raw = localStorage.getItem(browserPlannerKey);
+    const saved = raw ? JSON.parse(raw) : { current: {}, backup: null, revision: '"empty"' };
+    if (action === "load") return new Response(JSON.stringify(saved.current), { headers: { ETag: saved.revision } });
+    if (diskRevision !== saved.revision) return new Response(null, { status: 412 });
+    if (action === "restore" && saved.backup === null) throw new Error("There is no browser backup yet.");
+    const revision = `"${entryId()}"`;
+    const current = action === "restore" ? saved.backup : JSON.parse(snapshot);
+    localStorage.setItem(browserPlannerKey, JSON.stringify({ current, backup: saved.current, revision }));
+    return new Response(JSON.stringify(current), { headers: { ETag: revision } });
+  });
+}
+
 function persistPlannerStore(message = "Saved in this browser.") {
   plannerStore.updatedAt = isoNow();
+  plannerEditGeneration++;
+  const snapshot = JSON.stringify(plannerStore);
+  // Browser storage is a fallback. An unavailable cache must not block disk writes.
   try {
-    const snapshot = JSON.stringify(plannerStore);
-    // Keep a second local snapshot so a partial or malformed primary write cannot
-    // silently remove Plan B–D or the courses stored in any scenario.
-    localStorage.setItem(PLANNER_RECOVERY_STORAGE_KEY, snapshot);
-    localStorage.setItem(PLANNER_STORAGE_KEY, snapshot);
-    if (calendarStorageStatus) calendarStorageStatus.textContent = "Saving to ubcschedule.json…";
-    diskWriteQueue = diskWriteQueue.catch(() => undefined).then(async () => {
-      const response = await fetch(PLANNER_DISK_STORAGE_ENDPOINT, { method: "PUT", headers: { "Content-Type": "application/json" }, body: snapshot });
-      if (!response.ok) throw new Error("Could not save the local schedule file.");
-      if (calendarStorageStatus) calendarStorageStatus.textContent = `${message} Saved to ubcschedule.json.`;
-    }).catch(() => { if (calendarStorageStatus) calendarStorageStatus.textContent = "Could not save ubcschedule.json. Keep this local server running and try again."; });
+    if (!browserPlannerMode) localStorage.setItem(PLANNER_RECOVERY_STORAGE_KEY, snapshot);
+  } catch { /* Keep saving to disk. */ }
+  calendarStorageStatus.textContent = browserPlannerMode ? "Saving in this browser…" : "Saving to ubcschedule.json…";
+  diskWriteQueue = diskWriteQueue.then(async () => {
+    if (diskSaveConflict) return;
+    if (!diskRevision) throw new Error("The saved planner did not load. Export your edits before reloading.");
+    if (new Blob([snapshot]).size > MAX_PLANNER_IMPORT_BYTES) throw new Error("The planner exceeds its 1 MB storage limit. Export your changes or remove records to save again.");
+    const response = browserPlannerMode ? await browserPlannerRequest("save", snapshot) : await fetch(PLANNER_DISK_STORAGE_ENDPOINT, {
+      method: "PUT", headers: { "Content-Type": "application/json", "If-Match": diskRevision }, body: snapshot
+    });
+    updateDiskRevision(response);
+    try { if (!browserPlannerMode) localStorage.setItem(PLANNER_STORAGE_KEY, snapshot); }
+    catch { /* The disk save completed. */ }
+    showSaveAlert();
+    calendarStorageStatus.textContent = `${message} ${browserPlannerMode ? "Saved on this browser and device." : "Saved to ubcschedule.json."}`;
+  }).catch(error => showSaveAlert(error.message || "Could not save ubcschedule.json."));
+}
+
+function updateDiskRevision(response) {
+  if (response.status === 412) {
+    diskSaveConflict = true;
+    throw new Error("Another tab changed the saved planner. Export your unsaved edits before reloading the latest schedule.");
   }
-  catch { if (calendarStorageStatus) calendarStorageStatus.textContent = "Browser storage is unavailable; changes could not be queued for ubcschedule.json."; }
+  if (!response.ok) throw new Error("Could not update the local schedule file.");
+  diskRevision = response.headers.get("ETag");
 }
 function exportPlannerData() {
   const exportedAt = isoNow(), data = { ...plannerStore, exportedAt };
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }), url = URL.createObjectURL(blob), download = document.createElement("a");
+  const blob = new Blob([JSON.stringify(data)], { type: "application/json" }), url = URL.createObjectURL(blob), download = document.createElement("a");
   download.href = url;
   download.download = `ubc-course-planning-tool-${exportedAt.slice(0, 10)}.json`;
   document.body.append(download);
@@ -323,20 +380,34 @@ function exportPlannerData() {
   if (calendarStorageStatus) calendarStorageStatus.textContent = "Planner data exported as JSON.";
 }
 async function restorePlannerBackup() {
-  if (!window.confirm("Restore ubcschedulebackup.json? This replaces the currently loaded planner with the most recent saved backup.")) return;
+  const backup = browserPlannerMode ? "the previous browser save" : "ubcschedulebackup.json";
+  if (!window.confirm(`Restore ${backup}? This replaces the currently loaded planner with the most recent saved backup.`)) return;
   restorePlannerBackupButton.disabled = true;
-  if (calendarStorageStatus) calendarStorageStatus.textContent = "Restoring ubcschedulebackup.json…";
-  try {
-    const response = await fetch("api/schedule/restore-backup", { method: "POST" });
-    if (!response.ok) throw new Error(await response.text());
-    plannerStore = validatePlannerStore(await response.json());
+  calendarStorageStatus.textContent = `Restoring ${backup}…`;
+  const generation = plannerEditGeneration;
+  diskWriteQueue = diskWriteQueue.then(async () => {
+    if (diskSaveConflict || !diskRevision || generation !== plannerEditGeneration) throw new Error("The planner changed before restore. Export your edits and reload before retrying.");
+    const response = browserPlannerMode ? await browserPlannerRequest("restore") : await fetch("api/schedule/restore-backup", { method: "POST", headers: { "If-Match": diskRevision } });
+    updateDiskRevision(response);
+    const restored = validatePlannerStore(await response.json());
+    if (generation !== plannerEditGeneration) {
+      diskSaveConflict = true;
+      throw new Error("There were edits during restore. Export them before reloading the restored schedule.");
+    }
+    plannerStore = restored;
     const snapshot = JSON.stringify(plannerStore);
-    localStorage.setItem(PLANNER_RECOVERY_STORAGE_KEY, snapshot);
-    localStorage.setItem(PLANNER_STORAGE_KEY, snapshot);
+    try {
+      if (!browserPlannerMode) {
+        localStorage.setItem(PLANNER_RECOVERY_STORAGE_KEY, snapshot);
+        localStorage.setItem(PLANNER_STORAGE_KEY, snapshot);
+      }
+    } catch { /* Restoring the disk snapshot succeeded. */ }
     renderPlannerStore();
-    if (calendarStorageStatus) calendarStorageStatus.textContent = "Restored ubcschedulebackup.json.";
-  } catch (error) { if (calendarStorageStatus) calendarStorageStatus.textContent = error.message || "Could not restore ubcschedulebackup.json."; }
-  finally { restorePlannerBackupButton.disabled = false; }
+    showSaveAlert();
+    calendarStorageStatus.textContent = `Restored ${backup}.`;
+  }).catch(error => showSaveAlert(error.message || `Could not restore ${backup}.`))
+    .finally(() => { restorePlannerBackupButton.disabled = false; });
+  await diskWriteQueue;
 }
 function importablePlannerStore(value) {
   if (!value || typeof value !== "object") return false;
@@ -364,10 +435,12 @@ function applyImportedPlannerStore(value) {
 async function importPlannerData(file) {
   if (!file) return;
   try {
-    if (file.size > MAX_PLANNER_IMPORT_BYTES) throw new Error("That JSON file is too large. Imports are limited to 1 MB of planner data.");
+    if (file.size > 8 * MAX_PLANNER_IMPORT_BYTES) throw new Error("That JSON file exceeds the legacy import limit.");
     const raw = JSON.parse(await file.text());
     if (!importablePlannerStore(raw)) throw new Error("That file is not a valid Course Campus planner export.");
-    const imported = validatePlannerStore(raw), importedPlanCount = Object.values(imported.calendar.plansByPeriod).flat().reduce((total, plan) => total + plan.entries.length, 0), summary = `${importedPlanCount} planned course${importedPlanCount === 1 ? "" : "s"} across saved plans and ${imported.completedCourses.length} completed course record${imported.completedCourses.length === 1 ? "" : "s"}`;
+    const imported = validatePlannerStore(raw);
+    if (new Blob([JSON.stringify(imported)]).size > MAX_PLANNER_IMPORT_BYTES) throw new Error("This import exceeds 1 MB of planner data.");
+    const importedPlanCount = savedPlanEntryCount(imported), summary = `${importedPlanCount} planned course${importedPlanCount === 1 ? "" : "s"} across saved plans and ${imported.completedCourses.length} completed course record${imported.completedCourses.length === 1 ? "" : "s"}`;
     if (!window.confirm(`Import ${summary}? This replaces the planner data currently stored in this browser.`)) return;
     applyImportedPlannerStore(raw);
   } catch (error) { if (calendarStorageStatus) calendarStorageStatus.textContent = error.message || "Could not import that JSON file."; }
@@ -495,7 +568,7 @@ function planMetrics(plan) {
 function gapLabel(minutes) { return minutes ? `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m` : "None"; }
 function renderScenarioControls() {
   const plans = plansForPeriod(), active = activePlanForPeriod();
-  schedulePlanSelect.innerHTML = plans.length ? plans.map(plan => `<option value="${plan.id}">${plan.name}${plan.id === active?.id ? " (active)" : ""}</option>`).join("") : '<option value="">No saved plans</option>';
+  schedulePlanSelect.innerHTML = plans.length ? plans.map(plan => `<option value="${escapeHTML(plan.id)}">${escapeHTML(plan.name)}${plan.id === active?.id ? " (active)" : ""}</option>`).join("") : '<option value="">No saved plans</option>';
   schedulePlanSelect.disabled = !plans.length;
   if (active) schedulePlanSelect.value = active.id;
   newSchedulePlanButton.disabled = plans.length >= MAX_SCHEDULE_PLANS;
@@ -523,7 +596,8 @@ function createSchedulePlan(duplicate = false, direct = false) {
   const plans = plansForPeriod(activeYear, activeTerm, true);
   if (plans.length >= MAX_SCHEDULE_PLANS) { calendarStorageStatus.textContent = `A term can have up to ${MAX_SCHEDULE_PLANS} saved plans.`; return; }
   const sourcePlan = activePlanForPeriod();
-  const defaultName = planName(plans.length);
+  const defaultName = Array.from({ length: MAX_SCHEDULE_PLANS }, (_, index) => planName(index))
+    .find(name => !plans.some(plan => plan.name.toLowerCase() === name.toLowerCase()));
   const requestedName = direct ? defaultName : window.prompt("Name this schedule plan", defaultName);
   if (requestedName === null) return;
   const name = boundedText(requestedName, 40) || defaultName;
@@ -548,7 +622,7 @@ function removeSchedulePlan(planId = "") {
 }
 function renderCompletedCourses() {
   if (!plannerStore.completedCourses.length) { completedCoursesPanel.innerHTML = "<p>No completed classes have been recorded in this browser yet.</p>"; return; }
-  completedCoursesPanel.innerHTML = [...plannerStore.completedCourses].sort((left, right) => left.course.code.localeCompare(right.course.code)).map(record => `<div class="completed-course-record"><button class="completed-course-select" type="button" data-completed-course-id="${record.id}"><strong>${record.course.code}</strong><span>${record.course.title}</span><span>${record.attempts.map(attempt => periodLabel(attempt.period)).join(" · ")}</span></button><button class="remove-completed-course" type="button" data-completed-course-id="${record.id}">Remove record</button></div>`).join("");
+  completedCoursesPanel.innerHTML = [...plannerStore.completedCourses].sort((left, right) => left.course.code.localeCompare(right.course.code)).map(record => `<div class="completed-course-record"><button class="completed-course-select" type="button" data-completed-course-id="${escapeHTML(record.id)}"><strong>${escapeHTML(record.course.code)}</strong><span>${escapeHTML(record.course.title)}</span><span>${escapeHTML(record.attempts.map(attempt => periodLabel(attempt.period)).join(" · "))}</span></button><button class="remove-completed-course" type="button" data-completed-course-id="${escapeHTML(record.id)}">Remove record</button></div>`).join("");
   completedCoursesPanel.querySelectorAll(".completed-course-select").forEach(button => button.addEventListener("click", () => showCompletedCourseDetail(button.dataset.completedCourseId)));
   completedCoursesPanel.querySelectorAll(".remove-completed-course").forEach(button => button.addEventListener("click", () => removeCompletedCourse(button.dataset.completedCourseId)));
 }
@@ -647,7 +721,7 @@ function renderDegreeAudit() {
   audit.requiredCodes.forEach(code => { if (completedCodes.has(code)) totals.fulfilled++; else if (plannedCodes.has(code)) totals.planned++; else totals.remaining++; });
   summary.textContent = audit.exactNamedRequirements ? `${audit.programLabel}: ${totals.fulfilled} fulfilled, ${totals.planned} planned, and ${totals.remaining} named-course requirement${totals.remaining === 1 ? "" : "s"} remaining.` : `${audit.programLabel}: ${totals.fulfilled} completed and ${totals.planned} planned matches among ${audit.requiredCodes.length} published course references. Unmatched references need source review because they may be alternatives or choices.`;
   fragment.append(summary);
-  const source = document.createElement("a"); source.href = audit.requirementsUrl; source.target = "_blank"; source.rel = "noreferrer"; source.textContent = "View official degree requirements ↗"; fragment.append(source);
+  appendUBCLink(fragment, audit.requirementsUrl, "View official degree requirements ↗");
   const detailsElement = document.createElement("details"), requirementSummary = document.createElement("summary"), list = document.createElement("div");
   detailsElement.className = "sections-collapse"; requirementSummary.textContent = `${audit.requiredCodes.length} named-course requirement${audit.requiredCodes.length === 1 ? "" : "s"}`; list.className = "degree-audit-list";
   audit.requiredCodes.forEach(code => {
@@ -665,8 +739,9 @@ function renderDegreeAudit() {
   fragment.append(creditTracker("Program credits", programTarget, auditProgramCreditValues(audit), "programCredit", confirmedTransferCredits("program")));
   fragment.append(creditTracker("Elective credits", electiveTarget, auditElectiveValues(audit), "electiveCredit", confirmedTransferCredits("elective")));
   const transfer = document.createElement("p"); transfer.className = "degree-audit-note";
-  const transferLink = document.createElement("a"); transferLink.href = audit.transferCreditsUrl; transferLink.target = "_blank"; transferLink.rel = "noreferrer"; transferLink.textContent = "Transfer-credit guidance ↗";
-  transfer.append("Confirmed transfer records with a UBC equivalent can satisfy named-course checks. General transfer credit remains informational until you classify it. ", transferLink); fragment.append(transfer);
+  transfer.textContent = "Confirmed transfer records with a UBC equivalent can satisfy named-course checks. General transfer credit remains informational until you classify it. ";
+  appendUBCLink(transfer, audit.transferCreditsUrl, "Transfer-credit guidance ↗");
+  fragment.append(transfer);
   degreeAuditPanel.replaceChildren(fragment);
   degreeAuditPanel.querySelectorAll("button[data-audit-course]").forEach(button => button.addEventListener("click", () => searchAuditCourse(button.dataset.auditCourse)));
   degreeAuditPanel.querySelectorAll("input[data-elective-credit]").forEach(input => input.addEventListener("change", () => {
@@ -699,7 +774,7 @@ let registrationDetailCache = new Map(), registrationReadinessLoading = false;
 function registrationReadinessRow(container, status, title, message, source = "") {
   const item = document.createElement("div"), heading = document.createElement("strong"), body = document.createElement("span");
   item.className = `readiness-item ${status}`; heading.textContent = title; body.textContent = message; item.append(heading, body);
-  if (source) { const link = document.createElement("a"); link.href = source; link.target = "_blank"; link.rel = "noreferrer"; link.textContent = "View published Calendar details ↗"; item.append(link); }
+  appendUBCLink(item, source, "View published Calendar details ↗");
   container.append(item);
 }
 function plannedCourseCredits(entries = activePlanEntries()) {
@@ -743,10 +818,10 @@ function renderRegistrationReadiness() {
     if (!detail) return;
     if (!detail.available) { registrationReadinessRow(list, "warning", `${entry.course.code}: published eligibility`, "The public Calendar course entry could not be located. Recheck prerequisites, corequisites, restrictions, and duplicate-credit rules in Workday.", detail.source); return; }
     const completed = completedCourseCodeSet(), prerequisiteMatches = detail.prerequisiteCodes.filter(code => completed.has(code));
-    if (detail.prerequisite) registrationReadinessRow(list, prerequisiteMatches.length ? "ready" : "warning", `${entry.course.code}: prerequisite`, `${detail.prerequisite}${prerequisiteMatches.length ? ` Saved completed-course match: ${prerequisiteMatches.join(", ")}.` : " No listed prerequisite reference is in the saved completed record; alternatives, standing, or permission may apply."}`, detail.source);
+    if (detail.prerequisite) registrationReadinessRow(list, "warning", `${entry.course.code}: prerequisite`, `${detail.prerequisite}${prerequisiteMatches.length ? ` Saved completed-course references: ${prerequisiteMatches.join(", ")}. Review the full rule.` : " No listed prerequisite reference is in the saved completed record; alternatives, standing, or permission may apply."}`, detail.source);
     if (detail.corequisite) {
       const covered = detail.corequisiteCodes.filter(code => completed.has(code) || courseIsInSamePeriod(code, entry.period));
-      registrationReadinessRow(list, covered.length || !detail.corequisiteCodes.length ? "ready" : "issue", `${entry.course.code}: corequisite`, `${detail.corequisite}${covered.length ? ` Saved same-term or completed match: ${covered.join(", ")}.` : " No saved same-term or completed match was found."}`, detail.source);
+      registrationReadinessRow(list, "warning", `${entry.course.code}: corequisite`, `${detail.corequisite}${covered.length ? ` Saved same-term or completed references: ${covered.join(", ")}. Review the full rule.` : " No saved same-term or completed match was found."}`, detail.source);
     }
     if (detail.restriction) registrationReadinessRow(list, "warning", `${entry.course.code}: program restriction`, `${detail.restriction} Confirm eligibility, standing, and any permission requirement in Workday.`, detail.source);
     if (detail.duplicateCredit) {
@@ -783,8 +858,8 @@ function conflictingCourses(entry, component) {
   return activeCourses().flatMap(course => course.components.filter(other => !(course.id === entry.id && other.section === component.section && other.type === component.type) && sectionsOverlap(component, other)).map(other => course.id === entry.id ? `${course.code} (${other.type} ${other.section})` : course.code));
 }
 function showDetail(course, component) {
-  const conflicts = conflictingCourses(course.entry, component), warning = conflicts.length ? `<p class="calendar-conflict">Schedule conflict with ${[...new Set(conflicts)].join(", ")}.</p>` : "", plan = activePlanForPeriod(course.entry.period.sessionYear, course.entry.period.term);
-  details.innerHTML = `<h2>${course.code}</h2><p>${course.title}</p><div class="detail-list"><div><span>Schedule plan</span><strong>${plan.name}</strong></div><div><span>Component</span><strong>${component.section} · ${component.type}</strong></div><div><span>Meeting</span><strong>${component.days.join(" / ") || "Not published"} ${component.start ? `· ${component.start}–${component.end}` : ""}</strong></div><div><span>Delivery</span><strong>${component.delivery || "In person"}</strong></div><div><span>Reference status</span><strong>${component.status} · ${course.entry.scheduleStatus}</strong></div></div>${warning}<button class="change-meeting" type="button">Change meeting time</button><button class="remove-course" type="button">Remove ${course.code} from ${plan.name}</button><button class="complete-course" type="button">Mark ${course.code} completed</button>`;
+  const conflicts = conflictingCourses(course.entry, component), warning = conflicts.length ? `<p class="calendar-conflict">Schedule conflict with ${escapeHTML([...new Set(conflicts)].join(", "))}.</p>` : "", plan = activePlanForPeriod(course.entry.period.sessionYear, course.entry.period.term);
+  details.innerHTML = `<h2>${escapeHTML(course.code)}</h2><p>${escapeHTML(course.title)}</p><div class="detail-list"><div><span>Schedule plan</span><strong>${escapeHTML(plan.name)}</strong></div><div><span>Component</span><strong>${escapeHTML(component.section)} · ${escapeHTML(component.type)}</strong></div><div><span>Meeting</span><strong>${escapeHTML(component.days.join(" / ") || "Not published")} ${component.start ? `· ${escapeHTML(component.start)}–${escapeHTML(component.end)}` : ""}</strong></div><div><span>Delivery</span><strong>${escapeHTML(component.delivery || "In person")}</strong></div><div><span>Reference status</span><strong>${escapeHTML(component.status)} · ${escapeHTML(course.entry.scheduleStatus)}</strong></div></div>${warning}<button class="change-meeting" type="button">Change meeting time</button><button class="remove-course" type="button">Remove ${escapeHTML(course.code)} from ${escapeHTML(plan.name)}</button><button class="complete-course" type="button">Mark ${escapeHTML(course.code)} completed</button>`;
   details.querySelector(".remove-course").addEventListener("click", () => removeCourse(course));
   details.querySelector(".complete-course").addEventListener("click", () => markCourseCompleted(course));
   details.querySelector(".change-meeting").addEventListener("click", () => openMeetingChange(meetingContext(course.entry, component), normalizeMeetingDays(component.days)[0] || "Mon"));
@@ -792,7 +867,7 @@ function showDetail(course, component) {
 function showCompletedCourseDetail(recordId) {
   const record = plannerStore.completedCourses.find(item => item.id === recordId);
   if (!record) return;
-  details.innerHTML = `<h2>${record.course.code}</h2><p>${record.course.title}</p><div class="detail-list"><div><span>Academic record</span><strong>Previously taken class</strong></div><div><span>Completed in</span><strong>${record.attempts.map(attempt => periodLabel(attempt.period)).join(" · ")}</strong></div></div><button class="record-search" type="button">Bring up in search</button><button class="remove-record-detail" type="button">Remove from record</button>`;
+  details.innerHTML = `<h2>${escapeHTML(record.course.code)}</h2><p>${escapeHTML(record.course.title)}</p><div class="detail-list"><div><span>Academic record</span><strong>Previously taken class</strong></div><div><span>Completed in</span><strong>${escapeHTML(record.attempts.map(attempt => periodLabel(attempt.period)).join(" · "))}</strong></div></div><button class="record-search" type="button">Bring up in search</button><button class="remove-record-detail" type="button">Remove from record</button>`;
   details.querySelector(".record-search").addEventListener("click", () => searchAuditCourse(record.course.code));
   details.querySelector(".remove-record-detail").addEventListener("click", () => removeCompletedCourse(record.id, true));
 }
@@ -813,7 +888,7 @@ function selectPlannedCourse(entryId, planId = "", selectedPeriodKey = "") {
 function removeCourse(course) {
   activePlanForPeriod(course.entry.period.sessionYear, course.entry.period.term).entries = activePlanForPeriod(course.entry.period.sessionYear, course.entry.period.term).entries.filter(entry => entry.id !== course.id);
   persistPlannerStore();
-  details.innerHTML = `<h2>${course.code} removed</h2><p>This course and all of its components were removed from ${calendarPeriodLabel()}.</p>`;
+  details.innerHTML = `<h2>${escapeHTML(course.code)} removed</h2><p>This course and all of its components were removed from ${escapeHTML(calendarPeriodLabel())}.</p>`;
   renderCalendar();
 }
 function markCourseCompleted(course) {
@@ -823,7 +898,7 @@ function markCourseCompleted(course) {
   activePlanForPeriod(entry.period.sessionYear, entry.period.term).entries = activePlanForPeriod(entry.period.sessionYear, entry.period.term).entries.filter(item => item.id !== entry.id);
   persistPlannerStore(`${course.code} was stored as completed in this browser.`);
   renderCompletedCourses();
-  details.innerHTML = `<h2>${course.code} completed</h2><p>The selected lecture and discussion sections were saved as a completed course record and removed from this planning period.</p>`;
+  details.innerHTML = `<h2>${escapeHTML(course.code)} completed</h2><p>The course was saved to your completed record and removed from this plan.</p>`;
   renderCalendar();
 }
 function searchCourseTakenRecord(course) {
@@ -876,13 +951,14 @@ function renderCalendar() {
       const layout = layouts.get(calendarEventKey(course, component, day)) || { index: 0, count: 1, conflict: false }, block = document.createElement("button");
       block.className = `event ${course.className}${layout.conflict ? " has-conflict" : ""}`;
       block.style.gridColumn = days.indexOf(day) + 2;
+      block.dataset.entryId = course.entry.id;
       block.dataset.meetingStart = component.start; block.dataset.meetingEnd = component.end;
       positionCalendarEvent(block);
       block.style.setProperty("--overlap-index", layout.index);
       block.style.setProperty("--overlap-count", layout.count);
       block.setAttribute("role", "gridcell");
       block.setAttribute("aria-label", `${course.code}, ${component.section} ${component.type}, ${day}, ${component.start} to ${component.end}${layout.conflict ? ", scheduling conflict" : ""}`);
-      block.innerHTML = `<strong>${course.code}</strong>${layout.conflict ? '<span class="conflict-badge" aria-hidden="true">⚠</span>' : ""}<span class="component">${component.section} · ${component.type}</span>`;
+      block.innerHTML = `<strong>${escapeHTML(course.code)}</strong>${layout.conflict ? '<span class="conflict-badge" aria-hidden="true">⚠</span>' : ""}<span class="component">${escapeHTML(component.section)} · ${escapeHTML(component.type)}</span>`;
       block.title = `${course.code}: ${component.type}, ${component.start}–${component.end}${layout.conflict ? " — scheduling conflict" : ""}`;
       block.addEventListener("click", () => showDetail(course, {...component, days: meetingDays}));
       bindCalendarMeetingDrag(block, course.entry, component, day);
@@ -912,9 +988,8 @@ addScheduleScenarioButton.addEventListener("click", () => createSchedulePlan(fal
 duplicateSchedulePlanButton.addEventListener("click", () => createSchedulePlan(true, true));
 removeSchedulePlanButton.addEventListener("click", () => removeSchedulePlan());
 window.addEventListener("storage", event => {
-  if (event.key !== PLANNER_STORAGE_KEY || !event.newValue) return;
-  try { const incoming = validatePlannerStore(JSON.parse(event.newValue)); if (incoming.updatedAt >= plannerStore.updatedAt) { plannerStore = incoming; activeYear = incoming.calendar.selectedPeriod.sessionYear; activeTerm = incoming.calendar.selectedPeriod.term; calendarYear.value = String(activeYear); calendarTerm.value = activeTerm; resetDetails(); renderCalendar(); renderCompletedCourses(); renderTransferCredits(); renderDegreeAudit(); if (calendarStorageStatus) calendarStorageStatus.textContent = "Updated from another open tab."; } }
-  catch { /* Ignore malformed changes from another tab. */ }
+  if (event.key !== (browserPlannerMode ? browserPlannerKey : PLANNER_STORAGE_KEY) || !event.newValue) return;
+  calendarStorageStatus.textContent = "The saved planner changed in another tab. Reload for the latest version.";
 });
 
 const searchForm = document.querySelector("#course-search"), searchInput = document.querySelector("#search-query"), searchTerm = document.querySelector("#search-term"), searchProgram = document.querySelector("#search-program"), searchSpecialization = document.querySelector("#search-specialization"), searchYear = document.querySelector("#search-year"), searchScope = document.querySelector("#search-scope"), searchCampus = document.querySelector("#search-campus"), searchDelivery = document.querySelector("#search-delivery"), advancedToggle = document.querySelector("#advanced-toggle"), advancedOptions = document.querySelector("#advanced-options"), searchSummary = document.querySelector("#search-summary"), searchPagination = document.querySelector("#search-pagination"), searchResults = document.querySelector("#search-results");
@@ -975,9 +1050,10 @@ function searchAuditCourse(code) {
 function inferTerm(query) { if (/term\s*2|winter\s*2|january|spring/i.test(query)) return "t2"; if (/term\s*1|winter\s*1|september|fall/i.test(query)) return "t1"; return "auto"; }
 function extractSearchTerms(query) { return query.replace(/term\s*[12]|winter\s*[12]|in[ -]?person|no\s+(online|hybrid)|online|hybrid|open|available|please|find|course|courses/gi, " ").replace(/[,:;]/g, " ").replace(/\s+/g, " ").trim(); }
 function secondsToTime(value) { if (value === null || value === undefined || value === "") return "time not published"; if (/^\d{1,2}:\d{2}$/.test(String(value))) return String(value).padStart(5, "0"); const minutes = Number(value) / 60; return `${String(Math.floor(minutes / 60)).padStart(2,"0")}:${String(minutes % 60).padStart(2,"0")}`; }
-const addDialog = document.querySelector("#add-course-dialog"), addCourseForm = document.querySelector("#add-course-form"), addCourseVersion = document.querySelector("#add-course-version"), addCourseSection = document.querySelector("#add-course-section"), addCourseSectionLabel = document.querySelector("#add-course-section-label"), addCourseDiscussion = document.querySelector("#add-course-discussion"), addCourseDiscussionLabel = document.querySelector("#add-course-discussion-label"), addCourseYear = document.querySelector("#add-course-year"), addCourseTerm = document.querySelector("#add-course-term"), addCoursePlan = document.querySelector("#add-course-plan"), addCourseTitle = document.querySelector("#add-course-title"), addCourseDescription = document.querySelector("#add-course-description"), addCourseAvailabilityNote = document.querySelector("#add-course-availability-note"), addCourseSubmit = addCourseForm.querySelector(".confirm-add"), conflictDialog = document.querySelector("#conflict-dialog"), conflictDialogDescription = document.querySelector("#conflict-dialog-description"), conflictChoices = document.querySelector("#conflict-choices"), solveLaterButton = document.querySelector("#solve-later"), solveNowButton = document.querySelector("#solve-now"), applyConflictResolutionButton = document.querySelector("#apply-conflict-resolution");
+const addDialog = document.querySelector("#add-course-dialog"), addCourseForm = document.querySelector("#add-course-form"), addCourseVersion = document.querySelector("#add-course-version"), addCourseComponents = document.querySelector("#add-course-components"), addCourseYear = document.querySelector("#add-course-year"), addCourseTerm = document.querySelector("#add-course-term"), addCoursePlan = document.querySelector("#add-course-plan"), addCourseTitle = document.querySelector("#add-course-title"), addCourseDescription = document.querySelector("#add-course-description"), addCourseAvailabilityNote = document.querySelector("#add-course-availability-note"), addCourseSubmit = addCourseForm.querySelector(".confirm-add"), conflictDialog = document.querySelector("#conflict-dialog"), conflictDialogDescription = document.querySelector("#conflict-dialog-description"), conflictChoices = document.querySelector("#conflict-choices"), solveLaterButton = document.querySelector("#solve-later"), solveNowButton = document.querySelector("#solve-now"), applyConflictResolutionButton = document.querySelector("#apply-conflict-resolution");
 let addCourseVariants = [];
 let activeConflictGroups = [];
+let pendingAddedCourseId = null;
 const coursePalette = ["ec241", "ec315", "ec327", "poli101", "phil220", "ec328", "ec317", "ec316", "ec309"];
 const displayCourseCode = code => code.replace(/_[VO](?=\s)/, "");
 function offeringLabel(course) { return `${course.term === "t2" ? "Winter Term 2" : "Winter Term 1"} · ${course.campus || "UBC"}`; }
@@ -998,9 +1074,16 @@ function selectableSections(course) {
   return available;
 }
 function sectionChoices(course) {
-  const available = selectableSections(course), lectures = available.filter(section => /lecture/i.test(section.component)), discussions = available.filter(section => /discussion/i.test(section.component));
-  const courseHasDiscussion = course.sections.some(section => /discussion/i.test(section.component));
-  return { primary: lectures.length ? lectures : available.filter(section => !/discussion/i.test(section.component)), discussions, requiresDiscussion: courseHasDiscussion };
+  const groups = new Map();
+  const available = new Set(selectableSections(course));
+  for (const section of course.sections) {
+    const type = meetingType(section);
+    if (!groups.has(type)) groups.set(type, { label: section.component || "Section", sections: [] });
+    if (available.has(section)) groups.get(type).sections.push(section);
+  }
+  return [...groups.values()].sort((first, second) =>
+    Number(/lecture/i.test(second.label)) - Number(/lecture/i.test(first.label))
+  );
 }
 function sectionsOverlap(first, second) {
   const firstStart = secondsToTime(first.start), firstEnd = secondsToTime(first.end), secondStart = secondsToTime(second.start), secondEnd = secondsToTime(second.end);
@@ -1010,7 +1093,7 @@ function conflictEntryLabel(entry) {
   return `${entry.course.code} — ${entry.course.title}`;
 }
 function renderConflictChoices() {
-  conflictChoices.innerHTML = activeConflictGroups.filter(group => group.length > 1).map((group, index) => `<label class="conflict-choice">${periodLabel(group[0].period)}: choose the course to keep in this overlapping time block<select data-conflict-group="${index}">${group.map(entry => `<option value="${entry.id}">${conflictEntryLabel(entry)}</option>`).join("")}</select></label>`).join("");
+  conflictChoices.innerHTML = activeConflictGroups.filter(group => group.length > 1).map((group, index) => `<label class="conflict-choice">${escapeHTML(periodLabel(group[0].period))}: choose the course to keep in this overlapping time block<select data-conflict-group="${index}">${group.map(entry => `<option value="${escapeHTML(entry.id)}">${escapeHTML(conflictEntryLabel(entry))}</option>`).join("")}</select></label>`).join("");
   activeConflictGroups.flat().filter(hasInternalMeetingConflict).forEach(entry => {
     const row = document.createElement("div"), message = document.createElement("p"), button = document.createElement("button");
     row.className = "conflict-choice"; message.textContent = `${entry.course.code} has overlapping components. Both stay scheduled until you change their meeting times.`;
@@ -1053,99 +1136,162 @@ function applyConflictResolution() {
     conflictDialogDescription.textContent = "Some components still overlap. Change their meeting times, or solve later to keep the warnings.";
     renderConflictChoices(); conflictChoices.hidden = false;
     applyConflictResolutionButton.hidden = !activeConflictGroups.some(group => group.length > 1);
-  } else conflictDialog.close();
+  } else {
+    conflictDialog.close();
+    revealPendingAddedCourse();
+  }
 }
 function courseCanBeScheduled(course) {
-  const choices = sectionChoices(course);
-  return choices.primary.length > 0 && (!choices.requiresDiscussion || choices.primary.some(primary => choices.discussions.some(discussion => !sectionsOverlap(primary, discussion))));
+  const groups = sectionChoices(course);
+  return groups.length > 0 && groups.every(group => group.sections.length > 0);
 }
 function selectedAddComponents(course) {
-  if (!addCourseSection.value || (!addCourseDiscussionLabel.hidden && !addCourseDiscussion.value)) return [];
-  const sectionIndex = Number(addCourseSection.value), discussionIndex = Number(addCourseDiscussion.value), primary = course.sections[sectionIndex], discussion = addCourseDiscussionLabel.hidden ? null : course.sections[discussionIndex];
-  return primary && (!discussion || !sectionsOverlap(primary, discussion)) ? [primary, discussion].filter(Boolean) : [];
+  if (!course) return [];
+  const groups = sectionChoices(course);
+  const fields = [...addCourseComponents.querySelectorAll("select")];
+  if (!fields.length || fields.length !== groups.length) return [];
+  const selected = fields.map(select => select.value === "" ? null : course.sections[Number(select.value)]);
+  return selected.every((section, index) => groups[index].sections.includes(section)) ? selected : [];
+}
+function addTargetPlan() {
+  const year = Number(addCourseYear.value), term = addCourseTerm.value;
+  return plansForPeriod(year, term).find(plan => plan.id === addCoursePlan.value);
+}
+function existingAddEntry(course, plan = addTargetPlan()) {
+  const campus = String(course.campus).toLowerCase().includes("okanagan") ? "okanagan" : "vancouver";
+  const code = canonicalCourseCode(course.code, campus);
+  return plan?.entries.find(entry => entry.course.canonicalCode === code);
 }
 function updateAddCourseSubmit() {
-  addCourseSubmit.disabled = !addCourseSection.value || (!addCourseDiscussionLabel.hidden && !addCourseDiscussion.value);
-}
-function populateAddDiscussions(course, choices = sectionChoices(course)) {
-  const primary = addCourseSection.value ? course.sections[Number(addCourseSection.value)] : null, discussions = primary ? choices.discussions.filter(discussion => !sectionsOverlap(primary, discussion)) : choices.discussions;
-  addCourseDiscussion.innerHTML = `<option value="" selected disabled>Choose discussion section</option>${discussions.map(section => `<option value="${course.sections.indexOf(section)}">${sectionLabel(section)}</option>`).join("")}`;
-  addCourseDiscussion.disabled = !discussions.length;
+  const course = addCourseVersion.value ? addCourseVariants[Number(addCourseVersion.value)] : null;
+  const replacing = course && existingAddEntry(course);
+  addCourseSubmit.textContent = replacing ? "Replace sections in this plan" : "Add to calendar";
+  addCourseSubmit.disabled = !selectedAddComponents(course).length;
 }
 function populateAddSections() {
+  addCourseComponents.replaceChildren();
+  if (!addCourseVersion.value) { updateAddCourseSubmit(); return; }
   const course = addCourseVariants[Number(addCourseVersion.value)];
-  const choices = sectionChoices(course), primaryLabel = choices.primary.some(section => /lecture/i.test(section.component)) ? "Choose lecture section" : "Choose time and section";
-  addCourseSectionLabel.firstChild.textContent = `${primaryLabel.replace("Choose ", "")} `;
-  addCourseSection.innerHTML = `<option value="" selected disabled>${primaryLabel}</option>${choices.primary.map(section => `<option value="${course.sections.indexOf(section)}">${sectionLabel(section)}</option>`).join("")}`;
-  addCourseSection.disabled = !choices.primary.length;
-  addCourseDiscussionLabel.hidden = !choices.requiresDiscussion;
-  addCourseDiscussion.required = choices.requiresDiscussion;
-  if (choices.requiresDiscussion) populateAddDiscussions(course, choices);
-  else { addCourseDiscussion.innerHTML = ""; addCourseDiscussion.disabled = true; }
+  sectionChoices(course).forEach(group => {
+    const label = document.createElement("label"), select = document.createElement("select");
+    label.append(`${group.label} time and section`, select);
+    select.required = true;
+    const placeholder = new Option(`Choose ${group.label.toLowerCase()} section`, "", true, true);
+    placeholder.disabled = true;
+    select.add(placeholder);
+    for (const section of group.sections) select.add(new Option(sectionLabel(section), String(course.sections.indexOf(section))));
+    select.addEventListener("change", updateAddCourseSubmit);
+    addCourseComponents.append(label);
+  });
   updateAddCourseSubmit();
 }
 function refreshAddOptions(preferredCourse) {
   const variants = addCourseVariants.filter(courseCanBeScheduled);
   const previousCourse = preferredCourse || addCourseVariants[Number(addCourseVersion.value)];
-  addCourseVersion.innerHTML = variants.map(course => `<option value="${addCourseVariants.indexOf(course)}">${offeringLabel(course)}</option>`).join("");
+  addCourseVersion.replaceChildren(...variants.map(course => new Option(offeringLabel(course), String(addCourseVariants.indexOf(course)))));
   addCourseVersion.disabled = !variants.length;
   if (variants.length) addCourseVersion.value = String(addCourseVariants.indexOf(variants.includes(previousCourse) ? previousCourse : variants[0]));
-  addCourseAvailabilityNote.textContent = `${isNearestPlanningPeriod() ? "Only currently Open sections are shown for the nearest term." : "Future planning shows all published sections, including closed and waitlisted options. Confirm future availability in Workday before registering."} Scheduling conflicts can be added and will be flagged for resolution.`;
-  if (variants.length) populateAddSections();
-  else { addCourseSection.innerHTML = "<option>No eligible lecture/discussion combination</option>"; addCourseSection.disabled = true; addCourseDiscussionLabel.hidden = true; addCourseSubmit.disabled = true; }
+  addCourseAvailabilityNote.textContent = variants.length
+    ? `${isNearestPlanningPeriod() ? "Only Open sections are shown." : "Future planning shows every published status."} Choose one section per listed component. Check any section pairing rules in Workday.`
+    : "No option has an available section for every published component in this planning period.";
   populateAddPlans();
+  populateAddSections();
 }
 function populateAddPlans() {
-  const year = Number(addCourseYear.value), term = addCourseTerm.value, plans = plansForPeriod(year, term, true);
-  if (!plans.length) { const plan = planRecord([], 0); plans.push(plan); plannerStore.calendar.activePlanIds[periodKey(year, term)] = plan.id; }
+  const year = Number(addCourseYear.value), term = addCourseTerm.value, plans = plansForPeriod(year, term);
   const activeId = activePlanForPeriod(year, term)?.id;
-  addCoursePlan.innerHTML = plans.map(plan => `<option value="${plan.id}">${plan.name}${plan.id === activeId ? " (active)" : ""}</option>`).join("");
+  addCoursePlan.replaceChildren(...plans.map(plan => new Option(plan.name + (plan.id === activeId ? " (active)" : ""), plan.id)));
   if (activeId) addCoursePlan.value = activeId;
+  else addCoursePlan.add(new Option("Plan A (new)", "new"));
 }
 function openAddCourseDialog(course, courses) {
-  addCourseVariants = courses.filter(item => item.code === course.code && item.title === course.title);
+  addCourseVariants = courses.filter(item => item.code === course.code && item.title === course.title)
+    .map(item => ({ ...item, sections: item.bookingSections || item.sections }));
   addCourseTitle.textContent = `Add ${displayCourseCode(course.code)} to calendar`;
-  addCourseDescription.textContent = addCourseVariants.length > 1 ? "Choose the available course offering, time, and planning period." : "Choose a time and planning period.";
-  addCourseVersion.innerHTML = addCourseVariants.map((variant, index) => `<option value="${index}">${offeringLabel(variant)}</option>`).join("");
-  addCourseYear.innerHTML = calendarYear.innerHTML;
+  addCourseDescription.textContent = "Choose an offering, its sections, and a planning period.";
+  addCourseYear.replaceChildren(...[...calendarYear.options].map(option => option.cloneNode(true)));
   addCourseYear.value = String(activeYear);
   addCourseTerm.value = activeTerm;
-  refreshAddOptions(course);
+  const preferred = addCourseVariants.find(item => item.id === course.id && item.term === course.term);
+  refreshAddOptions(preferred);
   addDialog.showModal();
+}
+function revealAddedCourse(entryId) {
+  const entry = activePlanEntries().find(item => item.id === entryId);
+  if (!entry || calendar.closest("[hidden]")) return;
+
+  showDetail(courseForEntry(entry), entry.selectedSections[0]);
+  const blocks = [...calendar.querySelectorAll(".event[data-entry-id]")]
+    .filter(block => block.dataset.entryId === entryId);
+  const target = blocks[0] || details.querySelector("h2");
+  if (!blocks.length) target.tabIndex = -1;
+  const highlights = blocks.length ? blocks : [target];
+  highlights.forEach(node => node.classList.add("recently-added"));
+  target.focus({ preventScroll: true });
+  target.scrollIntoView({
+    behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+    block: "center",
+    inline: "nearest"
+  });
+  window.setTimeout(() => highlights.forEach(node => node.classList.remove("recently-added")), 2500);
+}
+function revealPendingAddedCourse() {
+  if (!pendingAddedCourseId || conflictDialog.open || meetingDialog.open) return;
+  const entryId = pendingAddedCourseId;
+  pendingAddedCourseId = null;
+  revealAddedCourse(entryId);
 }
 function addCourseToSchedule(event) {
   event.preventDefault();
-  const course = addCourseVariants[Number(addCourseVersion.value)], selectedSections = selectedAddComponents(course);
-  if (!selectedSections.length || !courseCanBeScheduled(course)) return;
-  const year = Number(addCourseYear.value), term = addCourseTerm.value, plan = plansForPeriod(year, term, true).find(candidate => candidate.id === addCoursePlan.value) || activePlanForPeriod(year, term);
-  const components = selectedSections.map(section => ({ section: section.section, type: section.component, days: normalizeMeetingDays(section.days), start: secondsToTime(section.start), end: secondsToTime(section.end), status: section.status, delivery: section.delivery }));
-  const campus = String(course.campus || "Vancouver").toLowerCase().includes("okanagan") ? "okanagan" : "vancouver", canonicalCode = canonicalCourseCode(course.code, campus);
-  let entry = plan.entries.find(item => item.course.canonicalCode === canonicalCode && item.course.campus === campus);
-  const isDuplicate = entry && components.every(component => entry.selectedSections.some(part => part.section === component.section && part.type === component.type));
-  if (!entry) {
-    entry = { id: entryId(), period: { sessionYear: year, term }, course: { canonicalCode, code: displayCourseCode(course.code), title: course.title, campus, sourceCourseId: course.id || null, credits: normalizedCredits(course.credits) }, selectedSections: components, sourceFetchedAt: isoNow(), scheduleStatus: "reference", origin: "user-added", createdAt: isoNow() };
+  const course = addCourseVersion.value ? addCourseVariants[Number(addCourseVersion.value)] : null;
+  const selectedSections = selectedAddComponents(course);
+  if (!selectedSections.length || searchCourseTakenRecord(course)) return;
+  const year = Number(addCourseYear.value), term = addCourseTerm.value;
+  let plan = addTargetPlan();
+  if (!plan) {
+    if (addCoursePlan.value !== "new" || plansForPeriod(year, term).length) return;
+    plan = planRecord();
+    plansForPeriod(year, term, true).push(plan);
+  }
+  const components = selectedSections.map(section => ({
+    section: section.section, type: section.component, days: normalizeMeetingDays(section.days),
+    start: secondsToTime(section.start), end: secondsToTime(section.end), status: section.status, delivery: section.delivery
+  }));
+  const campus = String(course.campus || "Vancouver").toLowerCase().includes("okanagan") ? "okanagan" : "vancouver";
+  const canonicalCode = canonicalCourseCode(course.code, campus);
+  const courseRecord = { canonicalCode, code: displayCourseCode(course.code), title: course.title, campus, sourceCourseId: course.id || null, credits: normalizedCredits(course.credits) };
+  let entry = existingAddEntry(course, plan);
+  if (entry) {
+    Object.assign(entry, { course: courseRecord, selectedSections: components, sourceFetchedAt: isoNow(), scheduleStatus: "reference" });
+  } else {
+    entry = { id: entryId(), period: { sessionYear: year, term }, course: courseRecord, selectedSections: components, sourceFetchedAt: isoNow(), scheduleStatus: "reference", origin: "user-added", createdAt: isoNow() };
     plan.entries.push(entry);
-  } else if (!isDuplicate) {
-    components.forEach(component => { if (!entry.selectedSections.some(part => part.section === component.section && part.type === component.type)) entry.selectedSections.push(component); });
-    entry.sourceFetchedAt = isoNow();
   }
   plannerStore.calendar.activePlanIds[periodKey(year, term)] = plan.id;
-  activeYear = year; activeTerm = term; calendarYear.value = String(year); calendarTerm.value = term;
+  activeYear = year;
+  activeTerm = term;
+  calendarYear.value = String(year);
+  calendarTerm.value = term;
   plannerStore.calendar.selectedPeriod = { sessionYear: year, term };
   persistPlannerStore();
   addDialog.close();
-  renderCalendar();
+  showPlannerPage("calendar");
+  pendingAddedCourseId = entry.id;
   if (calendarConflictGroups().some(group => group.some(item => item.id === entry.id))) openConflictDialog("add");
-  else showDetail(courseForEntry(entry), components[0]);
+  revealPendingAddedCourse();
 }
 addCourseVersion.addEventListener("change", populateAddSections);
-addCourseSection.addEventListener("change", () => { populateAddDiscussions(addCourseVariants[Number(addCourseVersion.value)]); updateAddCourseSubmit(); });
-addCourseDiscussion.addEventListener("change", updateAddCourseSubmit);
+addCoursePlan.addEventListener("change", updateAddCourseSubmit);
 addCourseYear.addEventListener("change", () => refreshAddOptions());
 addCourseTerm.addEventListener("change", () => refreshAddOptions());
 addCourseForm.addEventListener("submit", addCourseToSchedule);
 document.querySelector("#cancel-add-course").addEventListener("click", () => addDialog.close());
-solveLaterButton.addEventListener("click", () => { activeConflictGroups = []; conflictDialog.close(); });
+solveLaterButton.addEventListener("click", () => {
+  activeConflictGroups = [];
+  conflictDialog.close();
+  revealPendingAddedCourse();
+});
+conflictDialog.addEventListener("close", revealPendingAddedCourse);
 solveNowButton.addEventListener("click", solveConflictsNow);
 applyConflictResolutionButton.addEventListener("click", applyConflictResolution);
 const meetingDialog = document.querySelector("#change-meeting-dialog"), meetingForm = document.querySelector("#change-meeting-form"), meetingDay = document.querySelector("#change-meeting-day"), meetingOptions = document.querySelector("#change-meeting-options"), meetingStatus = document.querySelector("#change-meeting-status"), meetingSubmit = document.querySelector("#confirm-change-meeting");
@@ -1360,6 +1506,7 @@ function validateMeetingChange() {
 meetingDay.addEventListener("change", () => { if (meetingEdit) { meetingEdit.chosen[meetingEdit.type] = ""; meetingEdit.slotCandidates = null; renderMeetingChangeOptions(); } });
 document.querySelector("#cancel-change-meeting").addEventListener("click", () => meetingDialog.close());
 meetingDialog.addEventListener("close", () => { if (!meetingDialog.open) { meetingRequestId++; meetingEdit = null; } });
+meetingDialog.addEventListener("close", revealPendingAddedCourse);
 meetingForm.addEventListener("submit", event => {
   event.preventDefault();
   const context = meetingEdit, selected = chosenMeetingSections();
@@ -1380,15 +1527,15 @@ function commitMeetingChange(context, selected) {
 const RESULTS_PER_PAGE = 9, PAGE_NUMBER_WINDOW = 5;
 let pagedResults = [], resultPage = 1, resultPageCount = 1, resultHeading = "", activeSearchRequest = null;
 function sectionMarkup(section) {
-  return `<div class="result-section"><strong>${section.section} · ${section.component}</strong><br>${section.delivery} · ${section.status}<br>${section.days.join("/") || "No days listed"} · ${secondsToTime(section.start)}–${secondsToTime(section.end)}</div>`;
+  return `<div class="result-section"><strong>${escapeHTML(section.section)} · ${escapeHTML(section.component)}</strong><br>${escapeHTML(section.delivery)} · ${escapeHTML(section.status)}<br>${escapeHTML(section.days.join("/") || "No days listed")} · ${escapeHTML(secondsToTime(section.start))}–${escapeHTML(secondsToTime(section.end))}</div>`;
 }
 function courseCards(courses) {
   return courses.map((course, index) => {
     const sections = course.sections;
     const collapsedSections = sections.length ? `<details class="sections-collapse"><summary>${sections.length} meeting option${sections.length === 1 ? "" : "s"}</summary>${sections.map(sectionMarkup).join("")}</details>` : "<div class=\"result-section\">No visible sections for this term.</div>";
-    const descriptionControl = course.description ? `<button class="course-description-toggle" type="button" aria-expanded="false" aria-controls="course-description-${index}" data-description-index="${index}">View course description</button><p id="course-description-${index}" class="course-description" hidden>${course.description}</p>` : "";
-    const taken = Boolean(searchCourseTakenRecord(course)), addAction = taken ? "" : `<button class="add-course" type="button" data-course-index="${index}">Add class</button>`, takenAction = taken ? `<button class="mark-course-taken is-taken" type="button" data-course-index="${index}" aria-label="${course.code} is in Previously Taken Classes; click to remove it" title="Remove from Previously Taken Classes">✓</button>` : `<button class="mark-course-taken" type="button" data-course-index="${index}">Class taken already</button>`;
-    return `<article class="result-card"><h3>${course.code}</h3><p>${course.title}${course.term ? ` · Winter Term ${course.term === "t1" ? "1" : "2"}` : ""}${course.campus ? ` · ${course.campus}` : ""}${course.catalogFallback ? " · Catalog match outside selected field" : ""}</p>${descriptionControl}${collapsedSections}<div class="result-card-actions">${addAction}${takenAction}</div></article>`;
+    const descriptionControl = course.description ? `<button class="course-description-toggle" type="button" aria-expanded="false" aria-controls="course-description-${index}" data-description-index="${index}">View course description</button><p id="course-description-${index}" class="course-description" hidden>${escapeHTML(course.description)}</p>` : "";
+    const taken = Boolean(searchCourseTakenRecord(course)), addAction = taken ? "" : `<button class="add-course" type="button" data-course-index="${index}">Add class</button>`, takenAction = taken ? `<button class="mark-course-taken is-taken" type="button" data-course-index="${index}" aria-label="${escapeHTML(course.code)} is in Previously Taken Classes; click to remove it" title="Remove from Previously Taken Classes">✓</button>` : `<button class="mark-course-taken" type="button" data-course-index="${index}">Class taken already</button>`;
+    return `<article class="result-card"><h3>${escapeHTML(course.code)}</h3><p>${escapeHTML(course.title)}${course.term ? ` · Winter Term ${escapeHTML(course.term === "t1" ? "1" : "2")}` : ""}${course.campus ? ` · ${escapeHTML(course.campus)}` : ""}${course.catalogFallback ? " · Catalog match outside selected field" : ""}</p>${descriptionControl}${collapsedSections}<div class="result-card-actions">${addAction}${takenAction}</div></article>`;
   }).join("");
 }
 function bindCourseDescriptionButtons() {
@@ -1439,19 +1586,22 @@ function refreshSearchTakenIndicators() {
 }
 function renderSearch(courses, closeCourses = [], page = 1, pageCount = 1) {
   pagedResults = courses.length ? courses : closeCourses;
-  resultPage = page;
-  resultPageCount = courses.length ? pageCount : closeCourses.length ? 1 : 0;
+  resultPage = Number.isSafeInteger(page) && page > 0 ? page : 1;
+  resultPageCount = closeCourses.length && !courses.length ? 1 : Number.isSafeInteger(pageCount) && pageCount > 0 ? pageCount : 1;
   resultHeading = courses.length ? "" : closeCourses.length ? '<h3 class="close-match-heading" style="grid-column:1 / -1;color:#000;font-size:1.15rem;font-weight:800;margin:2px 0 0;">No courses matched your exact search, but these are close.</h3>' : "";
   if (pagedResults.length) { renderResultPage(); return; }
-  searchPagination.hidden = true; searchPagination.innerHTML = "";
-  searchResults.innerHTML = "<p class=\"empty-result\">No matching courses were returned. Try a course title, subject, or a shorter phrase.</p>";
+  renderPagination();
+  searchResults.innerHTML = resultPageCount > 1
+    ? '<p class="empty-result">No visible sections on this page. Try another page.</p>'
+    : '<p class="empty-result">No matching courses were returned. Try a course title, subject, or a shorter phrase.</p>';
 }
 function updateSearchSummary(data) {
   const fallbackNote = data.courses.some(course => course.catalogFallback) ? " No matching course was offered in the selected field, so catalog matches are shown." : "";
   const yearLabel = data.year ? `, Year ${data.year}` : "";
   const total = data.total ?? data.courses.length;
   const showing = total ? ` Showing page ${data.page} of ${data.pageCount}.` : "";
-  searchSummary.innerHTML = `${total} ${data.scopeLabel.toLowerCase()} ${data.deliveryLabel.toLowerCase()} result(s) at UBC ${data.campusLabel} for ${data.programLabel}${yearLabel}${data.term === "auto" ? ", both winter terms" : ""}.${showing}${fallbackNote} <a href="${data.requirementsUrl}" target="_blank" rel="noreferrer">View the official source ↗</a>`;
+  searchSummary.textContent = `${total} ${data.scopeLabel.toLowerCase()} ${data.deliveryLabel.toLowerCase()} result(s) at UBC ${data.campusLabel} for ${data.programLabel}${yearLabel}${data.term === "auto" ? ", both winter terms" : ""}.${showing}${fallbackNote} `;
+  appendUBCLink(searchSummary, data.requirementsUrl, "View the official source ↗");
 }
 async function loadSearchPage(page) {
   const request = activeSearchRequest;
@@ -1478,7 +1628,13 @@ async function loadSearchPage(page) {
   }
 }
 function resetSpecialization() { searchSpecialization.replaceChildren(new Option(searchProgram.value ? "Choose program or specialization" : "Choose Faculty or school", "", true, true)); searchSpecialization.options[0].disabled = true; searchSpecialization.hidden = true; searchSpecialization.disabled = true; searchSpecialization.required = false; }
-function resetProgram(message = "Choose campus first") { searchProgram.innerHTML = `<option value="" selected disabled>${message}</option>`; searchProgram.disabled = true; resetSpecialization(); }
+function resetProgram(message = "Choose campus first") {
+  const placeholder = new Option(message, "", true, true);
+  placeholder.disabled = true;
+  searchProgram.replaceChildren(placeholder);
+  searchProgram.disabled = true;
+  resetSpecialization();
+}
 function resetSearchInterface() {
   filterRevision++; filterRestoreId++;
   activeSearchRequest = null;
@@ -1611,16 +1767,21 @@ function renderPlannerStore() {
   renderCalendar();
 }
 async function hydratePlannerFromDisk() {
+  const generation = plannerEditGeneration;
   try {
-    const response = await fetch(PLANNER_DISK_STORAGE_ENDPOINT, { cache: "no-store" });
+    const response = browserPlannerMode ? await browserPlannerRequest("load") : await fetch(PLANNER_DISK_STORAGE_ENDPOINT, { cache: "no-store" });
     if (!response.ok) throw new Error("Could not load the local schedule file.");
-    plannerStore = validatePlannerStore(await response.json());
+    const saved = validatePlannerStore(await response.json());
+    if (generation !== plannerEditGeneration) return;
+    diskRevision = response.headers.get("ETag");
+    plannerStore = saved;
     renderPlannerStore();
-    if (calendarStorageStatus) calendarStorageStatus.textContent = response.headers.get("X-UBC-Schedule-Source") === "backup" ? "Loaded ubcschedulebackup.json because ubcschedule.json could not be read." : "Loaded ubcschedule.json.";
+    calendarStorageStatus.textContent = browserPlannerMode ? "Schedules are stored on this browser and device." : response.headers.get("X-UBC-Schedule-Source") === "backup" ? "Loaded ubcschedulebackup.json because ubcschedule.json could not be read." : "Loaded ubcschedule.json.";
   }
   catch {
     renderPlannerStore();
-    if (calendarStorageStatus) calendarStorageStatus.textContent = "Could not load ubcschedule.json. Start the local server and reload to restore saved data.";
+    if (browserPlannerMode) showSaveAlert("Could not load the browser planner. Check your browser's storage settings.");
+    else calendarStorageStatus.textContent = "Could not load ubcschedule.json. Start the local server and reload to restore saved data.";
   }
 }
 setAdvanced(false);

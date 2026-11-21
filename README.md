@@ -64,6 +64,8 @@ PLANNER_DATA_DIR=/absolute/path/to/ubc-planner-data HOST_PORT=8080 docker compos
 
 The Compose service only publishes the application to `127.0.0.1`; open `http://127.0.0.1:8000` (or the selected `HOST_PORT`) locally.
 
+The planner stores one local academic record. Keep it on loopback or behind an authenticated proxy that isolates each user's server and storage. For a Jupyter host other than the one configured by the launcher, set `PLANNER_PUBLIC_ORIGIN` to the browser origin, such as `https://jupyter.example.edu`. UBC data requests use the system's trusted HTTPS certificates. When Python needs a custom CA bundle, set `SSL_CERT_FILE` to the trusted PEM bundle.
+
 Subject names and shorthand are resolved from Course Search's current official subject directory and cached for the server session. For example, `comp sci 110` resolves to Computer Science without maintaining a local alias list. When a shorthand is genuinely ambiguous, the app retains the broader result set and displays the matching official subjects rather than silently selecting one.
 
 The source panel links the official [Vancouver Faculties & Schools directory](https://www.ubc.ca/our-campuses/vancouver/directories/faculties-schools.html) and [Okanagan Faculties & Schools directory](https://ok.ubc.ca/academics/faculties-and-schools/). Their campus scope is paired with the corresponding official Academic Calendar program list to populate the campus-specific selectors.
@@ -78,4 +80,21 @@ Suggestions default to unconfirmed and retain the score, campus, award component
 
 The application recommendation uses the current campus/program audit: complete exact named-course matches suggest **Program credit**; unmatched awards may suggest **Elective credit** when an exact audit lists elective requirements. Mixed awards, program restrictions, and missing or uncertain rules stay **General credit** for review. The explanation is shown beside the application selector, and a manually chosen application is preserved. These are planning suggestions rather than an official determination of category eligibility.
 
-The planner begins with no courses and no schedule scenarios. Its source of truth is `ubcschedule.json` beside `server.py`: the local server loads it when the page opens and atomically rewrites it whenever planner data changes. Before replacing that file, it saves the prior valid snapshot as `ubcschedulebackup.json`. If the primary file is missing or invalid, the app automatically loads the backup; if neither snapshot can be used, it opens as a new planner. Use **Restore saved backup** to deliberately reinstate the backup. Both files use the same versioned JSON structure as an export and include the selected planning period, scenarios, course components, completed-course attempts, transfer credits, degree-audit state, and search preferences. They stay on this computer, are excluded from Git, and are never sent to UBC or GitHub. Browser storage is only a short-term recovery cache.
+The planner starts with no courses or scenarios. Its source of truth is `ubcschedule.json` in the configured data directory. Each save replaces it atomically and keeps the previous snapshot in `ubcschedulebackup.json`. If the primary is unusable, the app loads the backup. **Restore saved backup** reinstates the backup after earlier saves finish. If another tab has saved a newer version, the app keeps your edits in the current tab and prompts you to export them before reloading.
+
+The files use the same versioned JSON structure as exports and store the planning period, scenarios, course components, completed attempts, transfer credits, degree-audit state, and preferences. Compact saves are limited to 1 MB. Older indented snapshots can still load if the same data fits within that limit.
+
+## Cloudflare Workers
+
+The hosted edition uses the same public UBC endpoints and keeps the current and previous planner saves in the browser. Use **Save and Restore → Export planner data** to move a schedule between devices. The Worker has no schedule storage endpoint and the build copies only the app's public assets and Worker code.
+
+With Python 3.13+, Node.js, and a current version of uv installed, stage, test, and deploy the Worker from an empty directory:
+
+```bash
+stage=$(mktemp -d)
+python3 scripts/build-cloudflare.py "$stage"
+cd "$stage"
+uv run pywrangler dev
+```
+
+Use `uv run pywrangler deploy --dry-run` to check the bundle. To publish, sign in with Cloudflare or configure a scoped Workers token in the deployment environment and run `uv run pywrangler deploy`. [Cloudflare's Python Worker setup](https://developers.cloudflare.com/workers/languages/python/)

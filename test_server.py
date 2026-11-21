@@ -136,7 +136,7 @@ class CourseSearchParameterTests(unittest.TestCase):
     def test_selected_component_can_remove_its_entire_course_with_a_red_hover_button(self):
         page = Path(__file__).with_name("index.html").read_text()
         app = Path(__file__).with_name("app.js").read_text()
-        self.assertIn("Remove ${course.code} from ${plan.name}", app)
+        self.assertIn("Remove ${escapeHTML(course.code)} from ${escapeHTML(plan.name)}", app)
         self.assertIn("activePlanForPeriod(course.entry.period.sessionYear, course.entry.period.term).entries =", app)
         self.assertIn("persistPlannerStore();", app)
         self.assertIn(".remove-course:hover { background:#b42318", page)
@@ -146,12 +146,11 @@ class CourseSearchParameterTests(unittest.TestCase):
         app = Path(__file__).with_name("app.js").read_text()
         self.assertIn('id="add-course-dialog"', page)
         self.assertIn('id="add-course-version"', page)
-        self.assertIn('id="add-course-section"', page)
+        self.assertIn('id="add-course-components"', page)
         self.assertIn('id="add-course-year"', page)
         self.assertIn('id="add-course-term"', page)
         self.assertIn(".add-course:hover { background:#18794e", page)
         self.assertIn('data-course-index="${index}"', app)
-        self.assertIn("entry.selectedSections.push(component);", app)
         self.assertIn("sourceFetchedAt: isoNow()", app)
         self.assertIn("classForEntry(entry.id)", app)
 
@@ -223,10 +222,9 @@ class CourseSearchParameterTests(unittest.TestCase):
         persist = app[app.index("function persistPlannerStore"):app.index("function exportPlannerData")]
         self.assertIn('method: "PUT"', persist)
         self.assertIn("Saving to ubcschedule.json…", persist)
-        self.assertLess(persist.index("localStorage.setItem(PLANNER_RECOVERY_STORAGE_KEY, snapshot);"), persist.index("localStorage.setItem(PLANNER_STORAGE_KEY, snapshot);"))
         self.assertIn('SCHEDULE_FILE = PLANNER_DATA_DIR / "ubcschedule.json"', server)
         self.assertIn("def load_local_schedule():", server)
-        self.assertIn("def save_local_schedule(schedule):", server)
+        self.assertIn("def save_local_schedule(schedule, expected=None):", server)
         self.assertIn('parsed.path == "/api/schedule"', server)
         self.assertIn("def do_PUT(self):", server)
 
@@ -266,9 +264,9 @@ class CourseSearchParameterTests(unittest.TestCase):
         server_source = Path(__file__).with_name("server.py").read_text()
         self.assertIn('id="restore-planner-backup"', page)
         self.assertIn("function restorePlannerBackup()", app)
-        self.assertIn('fetch("api/schedule/restore-backup", { method: "POST" })', app)
+        self.assertIn('fetch("api/schedule/restore-backup", { method: "POST", headers: { "If-Match": diskRevision } })', app)
         self.assertIn('SCHEDULE_BACKUP_FILE = PLANNER_DATA_DIR / "ubcschedulebackup.json"', server_source)
-        self.assertIn("def restore_local_schedule_backup():", server_source)
+        self.assertIn("def restore_local_schedule_backup(expected=None):", server_source)
         self.assertIn('path != "/api/schedule/restore-backup"', server_source)
 
     def test_container_configuration_uses_an_external_data_volume_for_schedule_json(self):
@@ -317,7 +315,7 @@ class CourseSearchParameterTests(unittest.TestCase):
         self.assertIn("function confirmedTransferCodeSet()", app)
         self.assertIn("function normalizedEquivalencyRule(value)", app)
         self.assertIn("function equivalentCourseCodes(code)", app)
-        self.assertIn("file.size > MAX_PLANNER_IMPORT_BYTES", app)
+        self.assertIn("new Blob([JSON.stringify(imported)]).size > MAX_PLANNER_IMPORT_BYTES", app)
         self.assertIn('id="transfer-credit-form"', page)
         self.assertIn('id="transfer-credits"', page)
         self.assertIn('role="grid" aria-label="Weekly course calendar"', page)
@@ -388,7 +386,6 @@ class CourseSearchParameterTests(unittest.TestCase):
         app = Path(__file__).with_name("app.js").read_text()
         create_plan = app[app.index("function createSchedulePlan"):app.index("function removeSchedulePlan")]
         self.assertIn("const sourcePlan = activePlanForPeriod();", create_plan)
-        self.assertIn("const defaultName = planName(plans.length);", create_plan)
         self.assertIn("duplicate && sourcePlan ? sourcePlan.entries.map(clonePlanEntry) : []", create_plan)
         self.assertIn("plannerStore.calendar.activePlanIds[periodKey()] = plan.id", create_plan)
 
@@ -401,7 +398,7 @@ class CourseSearchParameterTests(unittest.TestCase):
         self.assertIn(".sidebar { grid-template-columns:repeat(2,minmax(0,1fr));", styles)
         self.assertIn("function renderCompletedCourses()", app)
         self.assertIn("renderCompletedCourses();", app)
-        self.assertIn('data-completed-course-id="${record.id}"', app)
+        self.assertIn('data-completed-course-id="${escapeHTML(record.id)}"', app)
         self.assertIn("function removeCompletedCourse(recordId, resetSelectedDetail = false)", app)
         self.assertIn("plannerStore.completedCourses = plannerStore.completedCourses.filter(item => item.id !== recordId)", app)
         self.assertIn(".remove-completed-course:hover,.remove-record-detail:hover { background:#b42318", page)
@@ -575,7 +572,7 @@ class CourseSearchParameterTests(unittest.TestCase):
         app = Path(__file__).with_name("app.js").read_text()
         self.assertIn('id="export-planner"', page)
         self.assertIn("function exportPlannerData()", app)
-        self.assertIn("JSON.stringify(data, null, 2)", app)
+        self.assertIn("JSON.stringify(data)", app)
         self.assertIn('type: "application/json"', app)
         self.assertIn("URL.createObjectURL(blob)", app)
         self.assertIn("ubc-course-planning-tool-${exportedAt.slice(0, 10)}.json", app)
@@ -625,9 +622,7 @@ class CourseSearchParameterTests(unittest.TestCase):
         self.assertNotIn("function sectionConflictsWithPlanningPeriod(course, section", app)
         self.assertIn("function selectableSections(course)", app)
         self.assertIn("return available;", app)
-        self.assertIn("Scheduling conflicts can be added and will be flagged for resolution.", app)
         self.assertIn('openConflictDialog("add")', app)
-        self.assertIn("No eligible lecture/discussion combination", app)
 
     def test_import_and_add_conflicts_offer_resolution_or_visible_later_warning(self):
         page = Path(__file__).with_name("index.html").read_text()
@@ -645,21 +640,9 @@ class CourseSearchParameterTests(unittest.TestCase):
         self.assertIn("conflict-badge", app)
         self.assertIn("--overlap-count", app)
 
-    def test_selecting_a_course_with_discussions_requires_a_lecture_and_discussion_together(self):
+    def test_add_course_dialog_has_a_container_for_published_components(self):
         page = Path(__file__).with_name("index.html").read_text()
-        app = Path(__file__).with_name("app.js").read_text()
-        self.assertIn('id="add-course-discussion-label"', page)
-        self.assertIn('id="add-course-discussion"', page)
-        self.assertIn("function sectionChoices(course)", app)
-        self.assertIn("requiresDiscussion: courseHasDiscussion", app)
-        self.assertIn("function courseCanBeScheduled(course)", app)
-        self.assertIn("function sectionsOverlap(first, second)", app)
-        self.assertIn("function populateAddDiscussions(course", app)
-        self.assertIn("choices.discussions.filter(discussion => !sectionsOverlap(primary, discussion))", app)
-        self.assertIn("function selectedAddComponents(course)", app)
-        self.assertIn("components = selectedSections.map", app)
-        self.assertIn("addCourseDiscussion.required = choices.requiresDiscussion", app)
-        self.assertIn(".add-dialog label[hidden] { display:none; }", page)
+        self.assertIn('id="add-course-components"', page)
 
     def test_course_search_day_labels_are_normalized_before_calendar_placement(self):
         self.assertEqual(normalize_days(["Monday", "T", "R", "Friday"]), ["Mon", "Tue", "Thu", "Fri"])
