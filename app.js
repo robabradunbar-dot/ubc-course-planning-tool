@@ -162,6 +162,7 @@ const calendar = document.querySelector("#calendar"), details = document.querySe
 function showPlannerPage(view, updateHistory = true) {
   const names = { home: "Course Finder", calendar: "Calendar", ready: "UBC Ready", audit: "Degree Audit" };
   if (!Object.hasOwn(names, view)) view = "home";
+  if (view !== "home") closeCourseSuggestions();
   document.querySelectorAll("main > [data-page]").forEach(page => { page.hidden = page.dataset.page !== view; });
   document.querySelectorAll(".site-nav [data-view]").forEach(link => {
     if (link.dataset.view === view) link.setAttribute("aria-current", "page");
@@ -994,6 +995,90 @@ window.addEventListener("storage", event => {
 
 const searchForm = document.querySelector("#course-search"), searchInput = document.querySelector("#search-query"), searchTerm = document.querySelector("#search-term"), searchProgram = document.querySelector("#search-program"), searchSpecialization = document.querySelector("#search-specialization"), searchYear = document.querySelector("#search-year"), searchScope = document.querySelector("#search-scope"), searchCampus = document.querySelector("#search-campus"), searchDelivery = document.querySelector("#search-delivery"), advancedToggle = document.querySelector("#advanced-toggle"), advancedOptions = document.querySelector("#advanced-options"), searchSummary = document.querySelector("#search-summary"), searchPagination = document.querySelector("#search-pagination"), searchResults = document.querySelector("#search-results");
 let advancedOpen = false;
+const suggestionList = document.querySelector("#course-suggestions");
+let suggestionTimer, suggestionRequest, suggestions = [], activeSuggestion = -1;
+
+function closeCourseSuggestions() {
+  clearTimeout(suggestionTimer);
+  suggestionRequest?.abort();
+  suggestionRequest = null;
+  suggestions = [];
+  activeSuggestion = -1;
+  suggestionList.replaceChildren();
+  suggestionList.hidden = true;
+  searchInput.setAttribute("aria-expanded", "false");
+  searchInput.removeAttribute("aria-activedescendant");
+}
+
+function fillCourseSuggestion(index) {
+  const course = suggestions[index];
+  if (!course) return;
+  searchInput.value = course.code;
+  closeCourseSuggestions();
+}
+
+async function loadCourseSuggestions(query, request) {
+  try {
+    const response = await fetch(`api/suggestions?${new URLSearchParams({ query })}`, { signal: request.signal });
+    if (!response.ok) return;
+    const data = await response.json();
+    if (suggestionRequest !== request || document.activeElement !== searchInput || searchInput.value.trim() !== query) return;
+    suggestions = data.suggestions.slice(0, 5);
+    suggestions.forEach((course, index) => {
+      const option = document.createElement("li"), title = document.createElement("span");
+      const code = document.createElement("strong"), campus = document.createElement("small");
+      option.id = `course-suggestion-${index}`;
+      option.setAttribute("role", "option");
+      option.setAttribute("aria-selected", "false");
+      code.textContent = course.code;
+      campus.textContent = course.campus;
+      title.append(code, ` · ${course.title}`);
+      option.append(title, campus);
+      option.addEventListener("pointerdown", event => event.preventDefault());
+      option.addEventListener("click", () => fillCourseSuggestion(index));
+      suggestionList.append(option);
+    });
+    suggestionList.hidden = !suggestions.length;
+    searchInput.setAttribute("aria-expanded", String(Boolean(suggestions.length)));
+  } catch {
+    // A suggestion lookup failure must not interrupt regular search.
+  } finally {
+    if (suggestionRequest === request) suggestionRequest = null;
+  }
+}
+
+function queueCourseSuggestions(event) {
+  closeCourseSuggestions();
+  const query = searchInput.value.trim();
+  if (event.isComposing || query.length < 2 || query.length > 80) return;
+  const request = new AbortController();
+  suggestionRequest = request;
+  suggestionTimer = setTimeout(() => loadCourseSuggestions(query, request), 250);
+}
+
+searchInput.addEventListener("input", queueCourseSuggestions);
+searchInput.addEventListener("compositionend", queueCourseSuggestions);
+searchInput.addEventListener("blur", closeCourseSuggestions);
+searchInput.addEventListener("keydown", event => {
+  if (event.isComposing) return;
+  if (event.key === "Escape" && (suggestionRequest || suggestions.length)) {
+    event.preventDefault();
+    closeCourseSuggestions();
+  } else if (event.key === "Enter" && activeSuggestion >= 0) {
+    event.preventDefault();
+    fillCourseSuggestion(activeSuggestion);
+  } else if (suggestions.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+    event.preventDefault();
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    activeSuggestion = activeSuggestion < 0
+      ? (step === 1 ? 0 : suggestions.length - 1)
+      : (activeSuggestion + step + suggestions.length) % suggestions.length;
+    [...suggestionList.children].forEach((option, index) => option.setAttribute("aria-selected", String(index === activeSuggestion)));
+    const option = suggestionList.children[activeSuggestion];
+    searchInput.setAttribute("aria-activedescendant", option.id);
+    option.scrollIntoView({ block: "nearest" });
+  }
+});
 const filterKeys = ["campus", "program", "specialization", "year", "scope", "delivery", "term"];
 let filterRevision = 0, filterRestoreId = 0;
 function syncAuditFilters() {
@@ -1051,6 +1136,8 @@ function inferTerm(query) { if (/term\s*2|winter\s*2|january|spring/i.test(query
 function extractSearchTerms(query) { return query.replace(/term\s*[12]|winter\s*[12]|in[ -]?person|no\s+(online|hybrid)|online|hybrid|open|available|please|find|course|courses/gi, " ").replace(/[,:;]/g, " ").replace(/\s+/g, " ").trim(); }
 function secondsToTime(value) { if (value === null || value === undefined || value === "") return "time not published"; if (/^\d{1,2}:\d{2}$/.test(String(value))) return String(value).padStart(5, "0"); const minutes = Number(value) / 60; return `${String(Math.floor(minutes / 60)).padStart(2,"0")}:${String(minutes % 60).padStart(2,"0")}`; }
 const addDialog = document.querySelector("#add-course-dialog"), addCourseForm = document.querySelector("#add-course-form"), addCourseVersion = document.querySelector("#add-course-version"), addCourseComponents = document.querySelector("#add-course-components"), addCourseYear = document.querySelector("#add-course-year"), addCourseTerm = document.querySelector("#add-course-term"), addCoursePlan = document.querySelector("#add-course-plan"), addCourseTitle = document.querySelector("#add-course-title"), addCourseDescription = document.querySelector("#add-course-description"), addCourseAvailabilityNote = document.querySelector("#add-course-availability-note"), addCourseSubmit = addCourseForm.querySelector(".confirm-add"), conflictDialog = document.querySelector("#conflict-dialog"), conflictDialogDescription = document.querySelector("#conflict-dialog-description"), conflictChoices = document.querySelector("#conflict-choices"), solveLaterButton = document.querySelector("#solve-later"), solveNowButton = document.querySelector("#solve-now"), applyConflictResolutionButton = document.querySelector("#apply-conflict-resolution");
+const addCourseRequirements = document.querySelector("#add-course-requirements");
+const requiredChoiceList = new Intl.ListFormat("en-CA", { type: "conjunction" });
 let addCourseVariants = [];
 let activeConflictGroups = [];
 let pendingAddedCourseId = null;
@@ -1165,8 +1252,19 @@ function existingAddEntry(course, plan = addTargetPlan()) {
 function updateAddCourseSubmit() {
   const course = addCourseVersion.value ? addCourseVariants[Number(addCourseVersion.value)] : null;
   const replacing = course && existingAddEntry(course);
+  const missing = [...addCourseForm.querySelectorAll("select[required]:enabled")]
+    .filter(field => field.validity.valueMissing)
+    .map(field => field.dataset.requirement);
+  const ready = missing.length === 0 && selectedAddComponents(course).length > 0;
   addCourseSubmit.textContent = replacing ? "Replace sections in this plan" : "Add to calendar";
-  addCourseSubmit.disabled = !selectedAddComponents(course).length;
+  addCourseSubmit.disabled = !ready;
+  let guidance;
+  if (ready) guidance = replacing ? "Ready to replace sections." : "Ready to add to your calendar.";
+  else if (missing.length) guidance = `Still to choose: ${requiredChoiceList.format(missing)}.`;
+  else guidance = "No complete set of sections is available. Try another planning term or year.";
+  if (addCourseRequirements.textContent !== guidance) addCourseRequirements.textContent = guidance;
+  addCourseRequirements.classList.toggle("missing-choices", missing.length > 0);
+  addCourseRequirements.classList.toggle("ready", ready);
 }
 function populateAddSections() {
   addCourseComponents.replaceChildren();
@@ -1176,6 +1274,7 @@ function populateAddSections() {
     const label = document.createElement("label"), select = document.createElement("select");
     label.append(`${group.label} time and section`, select);
     select.required = true;
+    select.dataset.requirement = `${group.label.toLowerCase()} section`;
     const placeholder = new Option(`Choose ${group.label.toLowerCase()} section`, "", true, true);
     placeholder.disabled = true;
     select.add(placeholder);
@@ -1636,6 +1735,7 @@ function resetProgram(message = "Choose campus first") {
   resetSpecialization();
 }
 function resetSearchInterface() {
+  closeCourseSuggestions();
   filterRevision++; filterRestoreId++;
   activeSearchRequest = null;
   pagedResults = []; resultPage = 1; resultPageCount = 1; resultHeading = "";
@@ -1737,6 +1837,7 @@ document.querySelector("#audit-search-term").addEventListener("change", event =>
 document.querySelector("#audit-profile-form").addEventListener("submit", event => { event.preventDefault(); loadDegreeAudit(); });
 advancedToggle.addEventListener("click", () => setAdvanced(!advancedOpen));
 document.querySelector("#view-all-courses").addEventListener("click", async () => {
+  closeCourseSuggestions();
   setAdvanced(false);
   searchInput.value = "";
   activeSearchRequest = { browse: "1", advanced: "0", term: "auto" };
@@ -1746,6 +1847,7 @@ document.querySelector("#view-all-courses").addEventListener("click", async () =
   await loadSearchPage(1);
 });
 searchForm.addEventListener("submit", async event => {
+  closeCourseSuggestions();
   event.preventDefault(); if (advancedOpen && (!searchCampus.value || !searchProgram.value || !searchYear.value || (searchSpecialization.required && !searchSpecialization.value))) { searchSummary.textContent = "Choose campus, faculty/program, specialization when applicable, and year before searching."; return; } const request = searchInput.value.trim(); const query = extractSearchTerms(request) || request; const term = advancedOpen ? (searchTerm.value === "auto" ? inferTerm(request) : searchTerm.value) : "auto"; const button = searchForm.querySelector("button[type=submit]");
   if (advancedOpen) { plannerStore.profile = { program: searchProgram.value, specialization: searchSpecialization.value, specializationName: searchSpecialization.selectedOptions[0]?.textContent || "", campus: searchCampus.value, programYear: searchYear.value }; if (!auditMatchesProfile()) plannerStore.degreeAudit = null; plannerStore.preferences = { ...plannerStore.preferences, campus: searchCampus.value, deliveryMode: searchDelivery.value }; persistPlannerStore(); renderDegreeAudit(); }
   searchSummary.textContent = advancedOpen ? `Searching ${searchCampus.options[searchCampus.selectedIndex].text} for ${term === "auto" ? "both winter terms" : `Winter Term ${term === "t1" ? "1" : "2"}`}…` : "Searching the public catalog across both campuses and winter terms…"; searchPagination.hidden = true; searchPagination.innerHTML = ""; searchResults.innerHTML = "";

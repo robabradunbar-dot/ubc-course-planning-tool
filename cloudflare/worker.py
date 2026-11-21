@@ -11,7 +11,7 @@ from workers import Response, WorkerEntrypoint
 import server
 
 PUBLIC_ROUTES = frozenset({
-    "/api/search", "/api/faculties", "/api/programs", "/api/degree-audit",
+    "/api/search", "/api/suggestions", "/api/faculties", "/api/programs", "/api/degree-audit",
     "/api/registration-readiness", "/api/transfer-credits", "/api/meeting-options",
 })
 MAX_UPSTREAM_BYTES = 8_000_000

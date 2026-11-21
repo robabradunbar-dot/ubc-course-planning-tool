@@ -35,7 +35,13 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 /* Stack search controls at every viewport width; only the advanced filters
    arrange themselves into multiple columns. */
 #course-search { grid-template-columns:minmax(0,1fr); }
-#course-search > input { width:100%; }
+.course-query-field { position:relative; min-width:0; }
+.course-query-field input { width:100%; }
+.course-suggestions { position:absolute; z-index:4; top:calc(100% + 4px); inset-inline:0; list-style:none; margin:0; padding:4px; max-height:18rem; overflow:auto; background:#fff; border:1px solid var(--line); border-radius:8px; box-shadow:0 8px 20px #183b3026; }
+.course-suggestions li { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:baseline; gap:8px; padding:7px 10px; border-radius:5px; cursor:pointer; overflow-wrap:anywhere; }
+.course-suggestions li:hover,.course-suggestions li[aria-selected="true"] { background:#edf5eb; }
+.course-suggestions strong { color:var(--primary); }
+.course-suggestions small { color:var(--muted); }
 #course-search > .advanced-toggle { grid-column:1 / -1; justify-self:start; }
 @media (max-width:600px) { .transfer-credit-form { grid-template-columns:1fr; }.transfer-credit-form .transfer-credit-notes { grid-column:auto; }.calendar { min-width:640px; }.event { font-size:.68rem; } }
 
@@ -95,6 +101,11 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 #change-meeting-options { display:grid; gap:12px; }
 #change-meeting-options label { display:grid; gap:5px; }
 #add-course-components { display:grid; gap:12px; }
+#add-course-form .add-course-requirements { margin:0; padding:10px 12px; border-radius:8px; background:#fff4dc; color:#72451c; font-size:.86rem; font-weight:700; }
+#add-course-form .add-course-requirements.missing-choices { background:#ffeded; color:#98251e; }
+#add-course-form .add-course-requirements.ready { background:#edf5eb; color:var(--primary); }
+#add-course-form label:has(> select:required:invalid:enabled) { color:#98251e; }
+#add-course-form select:required:invalid:enabled { border-color:#b42318; background:#fff7f7; }
 #change-meeting-options select { width:100%; min-width:0; }
 .transfer-credit-form [hidden] { display:none !important; }
 .transfer-credit-form .transfer-lookup-status,.transfer-credit-form .transfer-manual-entry { grid-column:1 / -1; }

@@ -21,7 +21,7 @@ class JupyterProxyTests(unittest.TestCase):
         routes = re.findall(r'["`\'](/?api/[a-z/-]+)', app)
         self.assertEqual(set(route.split("/")[-1] for route in routes), {
             "schedule", "restore-backup", "degree-audit", "registration-readiness",
-            "search", "faculties", "programs",
+            "search", "suggestions", "faculties", "programs",
             "transfer-credits",
             "meeting-options",
         })
@@ -113,6 +113,19 @@ class JupyterProxyTests(unittest.TestCase):
                         self.end_headers()
                         self.wfile.write(body)
                         return
+                    if route == "/api/suggestions":
+                        suggestions = [
+                            {"code": "ECON_V 101", "title": "Principles of Microeconomics", "campus": "Vancouver"},
+                            {"code": "ECON_O 101", "title": "Principles of Microeconomics", "campus": "Okanagan"},
+                            *({"code": f"ECON_V {i}", "title": "Economics", "campus": "Vancouver"} for i in range(102, 107)),
+                        ]
+                        body = json.dumps({"suggestions": suggestions}).encode()
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
                     if urlparse(self.path).path in ("/api/schedule", "/api/search"):
                         page = int(parse_qs(urlparse(self.path).query).get("page", ["1"])[0])
                         body = b"{}" if path.endswith("/api/schedule") else json.dumps({
@@ -165,6 +178,31 @@ window.addEventListener('load', async () => {
   menu.open = false;
   await new Promise(resolve => setTimeout(resolve, 200));
   check(document.querySelector('#calendar-storage-status').textContent.includes('Loaded ubcschedule.json.'), 'Saved schedule must hydrate before edits');
+  showPlannerPage('home');
+  const enterQuery = value => {
+    searchInput.focus();
+    searchInput.value = value;
+    searchInput.dispatchEvent(new Event('input', {bubbles:true}));
+  };
+  const pressSuggestionKey = key => searchInput.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles:true, cancelable:true}));
+  searchCampus.value = 'vancouver';
+  enterQuery('econ1');
+  await new Promise(resolve => setTimeout(resolve, 600));
+  check(searchInput.getAttribute('aria-expanded') === 'true' && suggestionList.children.length === 5, 'Autocomplete must show up to five courses');
+  check(suggestionList.textContent.includes('Vancouver') && suggestionList.textContent.includes('Okanagan'), 'Campus filters must not restrict suggestions');
+  suggestionList.children[1]?.click();
+  check(searchInput.value === 'ECON_O 101' && suggestionList.hidden && !activeSearchRequest, 'Choosing a suggestion must fill the exact code without submitting');
+  enterQuery('microecon');
+  await new Promise(resolve => setTimeout(resolve, 600));
+  pressSuggestionKey('ArrowDown');
+  check(searchInput.getAttribute('aria-activedescendant') === suggestionList.firstElementChild?.id, 'Arrow keys must move through suggestions');
+  pressSuggestionKey('Enter');
+  check(searchInput.value === 'ECON_V 101' && suggestionList.hidden && !activeSearchRequest, 'Enter on an active suggestion must fill the code');
+  enterQuery('econ1');
+  pressSuggestionKey('Escape');
+  await new Promise(resolve => setTimeout(resolve, 400));
+  check(suggestionList.hidden && searchInput.value === 'econ1', 'Escape must dismiss outstanding suggestions without changing the query');
+  searchCampus.value = '';
   searchAuditCourse('ANTH_V 100');
   check(visible('#home-page') && document.querySelector('#search-query').value === 'ANTH 100', 'Audit search must open Home');
   await new Promise(resolve => setTimeout(resolve, 200));
@@ -441,9 +479,17 @@ window.addEventListener('load', async () => {
   const lab = {...lecture, section:'L01', component:'Laboratory', days:['Wed'], delivery:'Online'};
   const course = {id:'fixture-course',code:'TEST_V 106',title:plainText,campus:'Vancouver',term:'t1',sections:[lecture, discussion],
     bookingSections:[lecture, {...lecture, section:'002', days:['Tue']}, discussion, lab]};
-  renderSearch([course]);
+  const lectureOnly = {...course, id:'single-lecture', code:'TEST_V 107', sections:[lecture], bookingSections:[lecture]};
+  const unavailable = {...course, id:'unavailable', code:'TEST_V 108', sections:[], bookingSections:[]};
+  renderSearch([course, lectureOnly, unavailable]);
   check(searchResults.querySelector('p').textContent.startsWith(plainText) && !searchResults.querySelector('[data-review-marker]'), 'Catalogue text must render literally');
-  const addButton = searchResults.querySelector('.add-course');
+  const [addButton, lectureOnlyButton, unavailableButton] = searchResults.querySelectorAll('.add-course');
+  lectureOnlyButton.click();
+  check(addCourseRequirements.textContent === 'Still to choose: lecture section.', 'The popup must only list the components a course requires');
+  document.querySelector('#cancel-add-course').click();
+  unavailableButton.click();
+  check(addCourseRequirements.textContent.includes('No complete set of sections') && addCourseSubmit.disabled, 'An unavailable offering must explain why it cannot be added');
+  document.querySelector('#cancel-add-course').click();
   addButton.click();
   document.querySelector('#cancel-add-course').click();
   check(!plansForPeriod().length, 'Cancel must not create an empty schedule plan');
@@ -459,13 +505,20 @@ window.addEventListener('load', async () => {
     });
   };
   check(addCourseSubmit.disabled, 'Do not enable save until all components are chosen');
+  check(['lecture section', 'discussion section', 'laboratory section'].every(label => addCourseRequirements.textContent.includes(label)), 'The popup must name every unfilled component');
+  const lecturePicker = addCourseComponents.querySelector('select');
+  lecturePicker.value = '0';
+  lecturePicker.dispatchEvent(new Event('change'));
+  check(!addCourseRequirements.textContent.includes('lecture section') && addCourseRequirements.textContent.includes('discussion section') && addCourseSubmit.disabled, 'Choosing a section must remove it from the outstanding choices');
   const nativeScrollIntoView = Element.prototype.scrollIntoView;
   const scrolledTo = [];
   Element.prototype.scrollIntoView = function(options) {
     scrolledTo.push(this);
     return nativeScrollIntoView.call(this, options);
   };
-  chooseAddedSections(0); addCourseForm.requestSubmit();
+  chooseAddedSections(0);
+  check(addCourseRequirements.textContent === 'Ready to add to your calendar.' && !addCourseSubmit.disabled, 'A complete selection must show ready and enable Add to calendar');
+  addCourseForm.requestSubmit();
   check(activePlanEntries()[0]?.selectedSections.map(part => part.section).join(',') === '001,D01,L01', 'Adding a class must save all chosen components');
   const addedId = activePlanEntries()[0]?.id;
   check(!addDialog.open && visible('#calendar-page') && location.hash === '#calendar', 'Adding a class must close the picker and open Calendar');
@@ -548,6 +601,9 @@ window.addEventListener('load', async () => {
                     ], capture_output=True, text=True, timeout=30)
                     self.assertEqual(result.returncode, 0, result.stderr[-1500:])
                     self.assertIn(mount + "api/schedule", requests)
+                    suggestion_requests = [urlparse(path) for path in requests if urlparse(path).path.endswith("/api/suggestions")]
+                    self.assertEqual([parse_qs(request.query) for request in suggestion_requests], [{"query": ["econ1"]}, {"query": ["microecon"]}])
+                    self.assertTrue(all(request.path == mount + "api/suggestions" for request in suggestion_requests))
                     match = re.search(r'<pre id="navigation-test">(.*?)</pre>', result.stdout, re.S)
                     self.assertIsNotNone(match, "Browser test did not finish: " + result.stderr[-1000:])
                     self.assertEqual(match.group(1), "NAVIGATION PASS")

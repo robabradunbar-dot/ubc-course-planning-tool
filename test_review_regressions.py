@@ -146,6 +146,40 @@ class PlannerHTTPTests(unittest.TestCase):
         self.assertEqual([s["component"] for s in course["sections"]], ["Lecture"])
         self.assertEqual({s["component"] for s in course["bookingSections"]}, {"Laboratory", "Lecture"})
 
+    def test_autocomplete_returns_five_distinct_courses_across_campuses(self):
+        def row(code, title, version="20260901"):
+            return {"attributes": {"field_course_code": code, "title": title, "field_course_instance_id": "DEFINITION_" + version}}
+
+        records = [
+            row("COEC_V 101", "Economics"),
+            row("ECON_V 101", "Old title", "20050901"),
+            row("ECON_O 101", "Principles of Microeconomics"),
+            row("ECON_V 101", "Principles of Microeconomics"),
+            *(row(f"ECON_V {number}", "Economics") for number in (102, 103, 104, 105)),
+        ]
+        subject = {"id": "123", "name": "Economics"}
+        server.cached_course_suggestions.cache_clear()
+        self.addCleanup(server.cached_course_suggestions.cache_clear)
+        with patch.object(server, "get", return_value=json.dumps({"data": records}).encode()) as get, \
+             patch.object(server, "resolve_subject", return_value=(subject, [])), \
+             patch.object(server, "sections") as sections:
+            status, _, body = self.request("GET", "/api/suggestions?query=econ1&campus=vancouver")
+        self.assertEqual(status, 200)
+        result = json.loads(body)["suggestions"]
+        self.assertEqual(len(result), 5)
+        self.assertEqual([course["code"] for course in result[:2]], ["ECON_O 101", "ECON_V 101"])
+        self.assertEqual(result[1]["title"], "Principles of Microeconomics")
+        self.assertEqual({course["campus"] for course in result}, {"Vancouver", "Okanagan"})
+        params = parse_qs(urlparse(get.call_args.args[0]).query)
+        self.assertEqual(params["filter[number][condition][value]"], ["1"])
+        self.assertNotIn("campus", params)
+        sections.assert_not_called()
+
+    def test_campus_qualified_suggestion_searches_for_the_chosen_campus(self):
+        with patch.object(server, "get") as get:
+            self.assertEqual(server.catalog_courses("ECON_O 101", "t1", "vancouver"), [])
+        get.assert_not_called()
+
     def test_search_only_fetches_section_details_for_the_requested_page(self):
         candidates = [({"id": str(i), "code": f"TEST_V {100 + i}"}, "t1", "vancouver") for i in range(20)]
         with patch.object(server, "sections", return_value=[{"delivery": "In person"}]) as sections:

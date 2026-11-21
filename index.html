@@ -113,8 +113,11 @@
             <label class="sr-only" for="search-term">Term to search</label>
             <select id="search-term" aria-label="Term to search"><option value="auto">Detect term</option><option value="t1">Winter Term 1</option><option value="t2">Winter Term 2</option></select>
           </div>
-          <label class="sr-only" for="search-query">Course request</label>
-          <input id="search-query" name="query" placeholder="e.g. ECON 101, 101 (all subjects), or Term 2 philosophy" autocomplete="off" required />
+          <div class="course-query-field">
+            <label class="sr-only" for="search-query">Course request</label>
+            <input id="search-query" name="query" placeholder="e.g. ECON 101, 101 (all subjects), or Term 2 philosophy" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="course-suggestions" required />
+            <ul id="course-suggestions" class="course-suggestions" role="listbox" aria-label="Matching courses" hidden></ul>
+          </div>
           <button type="submit">Search courses</button>
           <button id="view-all-courses" class="view-all-courses" type="button">View all courses</button>
         </form>
@@ -125,16 +128,17 @@
       <a class="calendar-shortcut" href="#calendar" data-view="calendar">View your class calendar!</a>
       </section>
 
-      <dialog id="add-course-dialog" class="add-dialog" aria-labelledby="add-course-title">
+      <dialog id="add-course-dialog" class="add-dialog" aria-labelledby="add-course-title" aria-describedby="add-course-requirements">
         <form id="add-course-form">
           <div><h2 id="add-course-title">Add class to calendar</h2><p id="add-course-description">Choose an offering, time, and planning period.</p></div>
-          <label for="add-course-version">Course offering<select id="add-course-version" required></select></label>
+          <p id="add-course-requirements" class="add-course-requirements" role="status" aria-atomic="true"></p>
+          <label for="add-course-version">Course offering<select id="add-course-version" data-requirement="course offering" required></select></label>
           <div id="add-course-components"></div>
-          <label for="add-course-year">Planning year<select id="add-course-year" required></select></label>
+          <label for="add-course-year">Planning year<select id="add-course-year" data-requirement="planning year" required></select></label>
           <label for="add-course-term">Add to term
-            <select id="add-course-term" required><option value="s1">Summer Term 1 · May–June</option><option value="s2">Summer Term 2 · July–August</option><option value="t1">Winter Term 1 · September–December</option><option value="t2">Winter Term 2 · January–April</option></select>
+            <select id="add-course-term" data-requirement="planning term" required><option value="s1">Summer Term 1 · May–June</option><option value="s2">Summer Term 2 · July–August</option><option value="t1">Winter Term 1 · September–December</option><option value="t2">Winter Term 2 · January–April</option></select>
           </label>
-          <label for="add-course-plan">Add to plan<select id="add-course-plan" required></select></label>
+          <label for="add-course-plan">Add to plan<select id="add-course-plan" data-requirement="schedule plan" required></select></label>
           <p id="add-course-availability-note">Section availability and times are reference data. Confirm future offerings in Workday before registering.</p>
           <div class="dialog-actions"><button type="button" id="cancel-add-course">Cancel</button><button class="confirm-add" type="submit">Add to calendar</button></div>
         </form>

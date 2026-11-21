@@ -20,6 +20,8 @@ from threading import Lock, RLock
 
 COURSE_SEARCH = "https://courses.students.ubc.ca/course-search"
 API = "https://courses.students.ubc.ca/jsonapi/node/section"
+COURSE_API = "https://courses.students.ubc.ca/jsonapi/node/course"
+SUGGESTION_LIMIT = 5
 CALENDARS = {
     "vancouver": {
         "programs": "https://vancouver.calendar.ubc.ca/academic-programs",
@@ -372,6 +374,99 @@ def course_subjects():
 def normalize_course_query(query):
     """Separate compact subject/three-digit-number tokens before parsing."""
     return re.sub(r"(?<!\w)([A-Z][A-Z&]*(?:_[VO])?)(\d{3}[A-Z]?)(?!\w)", r"\1 \2", query, flags=re.I)
+
+
+def course_suggestions(query):
+    query = " ".join(query.casefold().split())
+    if not 2 <= len(query) <= 80:
+        return []
+    query = re.sub(r"(?<=[a-z])(?=\d)", " ", query)
+    return list(cached_course_suggestions(query))
+
+
+@lru_cache(maxsize=128)
+def cached_course_suggestions(query):
+    """Look up distinct published course codes without fetching section schedules."""
+    words = query.split()
+    number = ""
+    if re.fullmatch(r"\d{1,3}[a-z]?", words[-1]):
+        number = words.pop().upper()
+    elif re.fullmatch(r"\d{1,3}[a-z]?", words[0]):
+        number = words.pop(0).upper()
+    phrase = " ".join(words)
+    code_prefix = phrase.upper() if re.fullmatch(r"[a-z&]+(?:_[vo])?", phrase) else ""
+    explicit_campus = code_prefix.endswith(("_V", "_O"))
+    title_words = re.findall(r"[^\W_]+", phrase)[:6]
+    if not (number or title_words):
+        return ()
+    params = {
+        "fields[node--course]": "title,field_course_code,field_course_instance_id",
+        "page[limit]": 50,
+        "sort": "field_course_number,field_course_code",
+    }
+
+    def condition(name, path, operator, value, group=None):
+        key = f"filter[{name}][condition]"
+        params[f"{key}[path]"] = path
+        params[f"{key}[operator]"] = operator
+        params[f"{key}[value]" + ("[]" if isinstance(value, list) else "")] = value
+        if group:
+            params[f"{key}[memberOf]"] = group
+
+    if number:
+        condition("number", "field_course_number", "STARTS_WITH", number)
+    if code_prefix and explicit_campus:
+        condition("course", "field_course_code", "STARTS_WITH", code_prefix + " ")
+    elif title_words:
+        params["filter[related][group][conjunction]"] = "OR"
+        if code_prefix:
+            condition("code", "field_course_code", "STARTS_WITH", code_prefix, "related")
+        params["filter[title_words][group][conjunction]"] = "AND"
+        params["filter[title_words][group][memberOf]"] = "related"
+        for index, word in enumerate(title_words):
+            condition(f"title_{index}", "title", "CONTAINS", word, "title_words")
+        if len(phrase) >= 3:
+            subjects = [resolve_subject(phrase, campus)[0] for campus in CAMPUSES]
+            subject_ids = [subject["id"] for subject in subjects if subject]
+            if subject_ids:
+                condition("subjects", "field_subject.meta.drupal_internal__target_id", "IN", subject_ids, "related")
+
+    def match_order(suggestion):
+        code, title = suggestion["code"], suggestion["title"].casefold()
+        subject, _, course_number = code.partition(" ")
+        bare_subject = subject.rsplit("_", 1)[0]
+        if query in (code.casefold(), f"{bare_subject} {course_number}".casefold()):
+            rank = 0
+        elif code_prefix in (subject, bare_subject):
+            rank = 1
+        elif code_prefix and subject.startswith(code_prefix):
+            rank = 2
+        elif title == query:
+            rank = 3
+        elif phrase and title.startswith(phrase):
+            rank = 4
+        else:
+            rank = 5
+        return rank, course_number, code
+
+    distinct = {}
+    for offset in (0, 50):
+        url = f"{COURSE_API}?{urlencode({**params, 'page[offset]': offset}, doseq=True)}"
+        page = json.loads(get(url))
+        for row in page.get("data", []):
+            attributes = row["attributes"]
+            code = " ".join((attributes.get("field_course_code") or "").upper().split())
+            course_code = re.fullmatch(r"[A-Z&]+_([VO]) \d{3}[A-Z]?", code)
+            title = (attributes.get("title") or "").strip()
+            if not course_code or not title:
+                continue
+            campus = "vancouver" if course_code[1] == "V" else "okanagan"
+            version = (attributes.get("field_course_instance_id") or "").rsplit("_", 1)[-1]
+            if code not in distinct or version > distinct[code][0]:
+                distinct[code] = version, {"code": code, "title": title, "campus": CAMPUSES[campus]["label"]}
+        if len(distinct) >= SUGGESTION_LIMIT or not (page.get("links") or {}).get("next"):
+            break
+    return tuple(sorted((item for _, item in distinct.values()), key=match_order)[:SUGGESTION_LIMIT])
 
 def subject_phrase(query):
     """Extract the words intended as a subject, without a course number."""
@@ -736,6 +831,10 @@ def parse_catalog_cards(page):
 
 def catalog_courses(query, term, campus, resolved_subject=None, limit=None, delivery="all"):
     """Fetch every Course Search card matching a query at one campus and term."""
+    normalized_query = " ".join(normalize_course_query(query).upper().split())
+    exact_course = re.fullmatch(r"([A-Z&]+)_([VO]) (\d{3}[A-Z]?)", normalized_query)
+    if exact_course and exact_course[2] != ("V" if campus == "vancouver" else "O"):
+        return []
     resolved_subject = resolved_subject if resolved_subject is not None else resolve_subject(query, campus)[0]
     params = build_search_params(query, term, campus, resolved_subject["id"] if resolved_subject else None)
     if delivery != "all":
@@ -752,6 +851,8 @@ def catalog_courses(query, term, campus, resolved_subject=None, limit=None, deli
     subject_query = None if resolved_subject else requested_subject_query(query)
     if subject_query:
         results = [course for course in results if course_matches_subject_query(course, subject_query)]
+    if exact_course:
+        results = [course for course in results if course["code"].upper().startswith(exact_course[0])]
     return results[:limit] if limit is not None else results
 
 @lru_cache(maxsize=128)
@@ -1077,6 +1178,20 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/api/suggestions":
+            query = parse_qs(parsed.query).get("query", [""])[0]
+            try:
+                body = json.dumps({"suggestions": course_suggestions(query)}).encode()
+            except Exception:
+                self.send_error(502, "Course suggestions are temporarily unavailable.")
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "private, max-age=60")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if parsed.path == "/api/meeting-options":
             args = parse_qs(parsed.query)
             code, campus, term = args.get("code", [""])[0].upper(), args.get("campus", [""])[0], args.get("term", [""])[0]
