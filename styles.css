@@ -124,6 +124,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .search-form .view-all-courses:hover { background:#edf5eb; }
 .calendar-shortcut { display:block; width:100%; padding:20px 24px; margin-bottom:24px; border-radius:12px; background:var(--primary); color:#fff; text-align:center; text-decoration:none; font-size:clamp(1.1rem,2vw,1.4rem); font-weight:800; box-shadow:0 4px 12px #17644920; }
 .calendar-shortcut:hover { background:#104b37; }
+.counselling-contacts { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr)); gap:16px 24px; }
+.counselling-contacts h3 { margin:0 0 4px; font-size:1rem; }
+.counselling-contacts address { margin:0 0 8px; color:var(--muted); font-style:normal; }
 .page-jump { display:flex; flex-wrap:wrap; gap:6px; align-items:center; max-width:100%; margin-left:8px; }
 .page-jump label { color:#52695c; font-size:.8rem; }
 .page-jump input { width:80px; min-width:0; border:1px solid #94bfa1; border-radius:6px; padding:5px 7px; color:var(--ink); font:inherit; }
