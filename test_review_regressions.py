@@ -106,8 +106,13 @@ class PlannerHTTPTests(unittest.TestCase):
         status, headers, body = self.request("GET", "/")
         self.assertEqual(status, 200)
         self.assertIn(b"Course Campus", body)
+        self.assertIn(b'<link rel="icon" type="image/svg+xml" sizes="any" href="favicon.svg"', body)
         self.assertIn("script-src 'self'", headers["Content-Security-Policy"])
         self.assertEqual(self.request("HEAD", "/app.js?v=test")[0], 200)
+        status, headers, body = self.request("GET", "/favicon.svg")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Content-Type"], "image/svg+xml")
+        self.assertEqual(body, Path(__file__).with_name("favicon.svg").read_bytes())
         for path in ("/server.py", "/ubcschedule.json", "/planner-data/ubcschedulebackup.json"):
             with self.subTest(path=path):
                 self.assertEqual(self.request("GET", path)[0], 404)

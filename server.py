@@ -83,7 +83,13 @@ MAX_LEGACY_SCHEDULE_BYTES = 8_000_000
 SCHEDULE_FILE_LOCK = RLock()
 SEARCH_CANDIDATE_CACHE = OrderedDict()
 SEARCH_CACHE_LOCK = Lock()
-PUBLIC_ASSETS = {"/": "index.html", "/index.html": "index.html", "/app.js": "app.js", "/styles.css": "styles.css"}
+PUBLIC_ASSETS = {
+    "/": "index.html",
+    "/index.html": "index.html",
+    "/app.js": "app.js",
+    "/styles.css": "styles.css",
+    "/favicon.svg": "favicon.svg",
+}
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 PUBLIC_ORIGIN = os.environ.get("PLANNER_PUBLIC_ORIGIN", "").rstrip("/")
 UBC_FETCH_HOSTS = {
@@ -892,9 +898,9 @@ def browse_all_courses(page):
         offset = 0
     return grouped, total, page, page_count
 
-def broad_search_courses(query):
-    """Return an unconstrained catalog search across both UBC campuses and terms."""
-    searches = [(term, campus) for campus in CAMPUSES for term in TERMS]
+def broad_search_courses(query, term="auto"):
+    """Search both campuses in the requested winter term or both winter terms."""
+    searches = [(course_term, campus) for campus in CAMPUSES for course_term in terms_to_search(term)]
     result_sets = map_upstream(lambda item: catalog_courses(query, item[0], item[1]), searches, len(searches))
     return [(course, term, campus) for (term, campus), courses in zip(searches, result_sets) for course in courses]
 
@@ -1079,10 +1085,16 @@ def search_result_page(grouped_courses, delivery, page):
 def search_candidates(query, term, program, specialization, specialization_name, year, scope, campus, delivery, advanced):
     """Build and cache catalog candidates without eagerly fetching every section."""
     query = normalize_course_query(query)
+    course_suffix = re.search(r"\s+courses?$", query, re.I)
+    # Keep official subject names that end in "Courses" searchable as written.
+    if course_suffix:
+        phrase = subject_phrase(query).casefold()
+        if not any(subject["name"].casefold() == phrase for subject in course_subjects()):
+            query = query[:course_suffix.start()]
+    course_terms = terms_to_search(term)
     key = (query, term, program, specialization, specialization_name, year, scope, campus, delivery, advanced)
     def build():
         if advanced:
-            course_terms = terms_to_search(term)
             grouped_courses, label, requirements_url = [], None, None
             _, subject_suggestions = resolve_subject(query, campus)
             for course_term in course_terms:
@@ -1090,12 +1102,12 @@ def search_candidates(query, term, program, specialization, specialization_name,
                 grouped_courses.extend((course, course_term, campus) for course in courses)
             scope_label = {"required": "Required courses", "field": "Other courses in this discipline", "all": "All courses in this discipline"}[scope]
             return tuple(grouped_courses), label, requirements_url, scope_label, tuple(subject_suggestions), course_terms, campus, delivery, year
-        grouped_courses = broad_search_courses(query)
+        grouped_courses = broad_search_courses(query, term)
         subject_suggestions = []
         for subject_campus in CAMPUSES:
             _, suggestions = resolve_subject(query, subject_campus)
             subject_suggestions.extend(suggestions)
-        return tuple(grouped_courses), "All UBC programs, faculties, and specializations", CALENDARS["vancouver"]["programs"], "All catalog courses", tuple(subject_suggestions), tuple(TERMS), "all", "all", ""
+        return tuple(grouped_courses), "All UBC programs, faculties, and specializations", CALENDARS["vancouver"]["programs"], "All catalog courses", tuple(subject_suggestions), course_terms, "all", "all", ""
     return cache_search_candidates(key, build)
 
 def calendar_meeting_sections(code, term, campus, course_id=""):
@@ -1297,7 +1309,6 @@ class Handler(SimpleHTTPRequestHandler):
             return super().do_GET()
         args = parse_qs(parsed.query)
         query = args.get("query", [""])[0].strip()
-        term = args.get("term", ["t1"])[0]
         program = args.get("program", [""])[0]
         specialization = args.get("specialization", [""])[0]
         specialization_name = args.get("specializationName", [""])[0]
@@ -1306,6 +1317,7 @@ class Handler(SimpleHTTPRequestHandler):
         delivery = args.get("delivery", ["in-person"])[0]
         year = args.get("year", [""])[0]
         advanced = args.get("advanced", ["0"])[0] == "1"
+        term = args.get("term", ["t1" if advanced else "auto"])[0]
         browse = args.get("browse", ["0"])[0] == "1"
         page_value = args.get("page", ["1"])[0]
         if (not query and not browse) or (advanced and (not program or not year or campus not in CAMPUSES or delivery not in DELIVERY_MODES)):

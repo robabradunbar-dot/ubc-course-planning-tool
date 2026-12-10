@@ -202,6 +202,23 @@ window.addEventListener('load', async () => {
   pressSuggestionKey('Escape');
   await new Promise(resolve => setTimeout(resolve, 400));
   check(suggestionList.hidden && searchInput.value === 'econ1', 'Escape must dismiss outstanding suggestions without changing the query');
+  for (const [typed, query, term] of [
+    ['sociology courses in term 2', 'sociology courses', 't2'],
+    ['Term 2 philosophy, no online', 'philosophy', 't2'],
+    ['Canadian politics in Term 1.', 'Canadian politics', 't1'],
+    ['Computer Science courses during Winter Term 2', 'Computer Science courses', 't2'],
+    ['Forestry Online Professional Education for Term 1', 'Forestry Online Professional Education', 't1'],
+    ['Arts and Science Interdisciplinary Courses in Winter 2', 'Arts and Science Interdisciplinary Courses', 't2'],
+    ['Earth, Environmental, and Geographic Sciences in January', 'Earth, Environmental, and Geographic Sciences', 't2'],
+    ['SOCI_V 101', 'SOCI_V 101', 'auto'],
+  ]) {
+    const parsed = parseCourseSearch(typed);
+    check(parsed.query === query && parsed.term === term, 'Wrong search parsing: ' + typed);
+  }
+  searchInput.value = 'sociology courses in term 2';
+  searchForm.requestSubmit();
+  check(!advancedOpen && activeSearchRequest?.term === 't2' && activeSearchRequest?.query === 'sociology courses', 'Basic search must submit Term 2 and the sociology query');
+  await new Promise(resolve => setTimeout(resolve, 200));
   searchCampus.value = '';
   searchAuditCourse('ANTH_V 100');
   check(visible('#home-page') && document.querySelector('#search-query').value === 'ANTH 100', 'Audit search must open Home');

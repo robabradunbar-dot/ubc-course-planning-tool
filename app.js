@@ -1132,8 +1132,24 @@ function searchAuditCourse(code) {
   searchForm.scrollIntoView({ behavior: "smooth", block: "start" });
   searchForm.requestSubmit();
 }
-function inferTerm(query) { if (/term\s*2|winter\s*2|january|spring/i.test(query)) return "t2"; if (/term\s*1|winter\s*1|september|fall/i.test(query)) return "t1"; return "auto"; }
-function extractSearchTerms(query) { return query.replace(/term\s*[12]|winter\s*[12]|in[ -]?person|no\s+(online|hybrid)|online|hybrid|open|available|please|find|course|courses/gi, " ").replace(/[,:;]/g, " ").replace(/\s+/g, " ").trim(); }
+function parseCourseSearch(input) {
+  let term = "auto";
+  const query = input
+    .replace(/\b(?:(?:in|for|during)\s+)?(?:(?:winter\s+)?term\s*([12])|winter\s*([12]))\b/gi, (_, numberedTerm, winterTerm) => {
+      term = `t${numberedTerm || winterTerm}`;
+      return " ";
+    })
+    .replace(/\b(?:in|for|during)\s+(january|spring|september|fall)\b/gi, (_, season) => {
+      if (term === "auto") term = /january|spring/i.test(season) ? "t2" : "t1";
+      return " ";
+    })
+    .replace(/\b(?:in[ -]?person|no\s+(?:online|hybrid))\b/gi, " ")
+    .trim()
+    .replace(/^(?:please\s+)?(?:find|search\s+for|look\s+for|show\s+me)\s+/i, "")
+    .replace(/^[\s,;]+|[\s,;.]+$/g, "")
+    .replace(/\s+/g, " ");
+  return { query: query || input, term };
+}
 function secondsToTime(value) { if (value === null || value === undefined || value === "") return "time not published"; if (/^\d{1,2}:\d{2}$/.test(String(value))) return String(value).padStart(5, "0"); const minutes = Number(value) / 60; return `${String(Math.floor(minutes / 60)).padStart(2,"0")}:${String(minutes % 60).padStart(2,"0")}`; }
 const addDialog = document.querySelector("#add-course-dialog"), addCourseForm = document.querySelector("#add-course-form"), addCourseVersion = document.querySelector("#add-course-version"), addCourseComponents = document.querySelector("#add-course-components"), addCourseYear = document.querySelector("#add-course-year"), addCourseTerm = document.querySelector("#add-course-term"), addCoursePlan = document.querySelector("#add-course-plan"), addCourseTitle = document.querySelector("#add-course-title"), addCourseDescription = document.querySelector("#add-course-description"), addCourseAvailabilityNote = document.querySelector("#add-course-availability-note"), addCourseSubmit = addCourseForm.querySelector(".confirm-add"), conflictDialog = document.querySelector("#conflict-dialog"), conflictDialogDescription = document.querySelector("#conflict-dialog-description"), conflictChoices = document.querySelector("#conflict-choices"), solveLaterButton = document.querySelector("#solve-later"), solveNowButton = document.querySelector("#solve-now"), applyConflictResolutionButton = document.querySelector("#apply-conflict-resolution");
 const addCourseRequirements = document.querySelector("#add-course-requirements");
@@ -1699,7 +1715,8 @@ function updateSearchSummary(data) {
   const yearLabel = data.year ? `, Year ${data.year}` : "";
   const total = data.total ?? data.courses.length;
   const showing = total ? ` Showing page ${data.page} of ${data.pageCount}.` : "";
-  searchSummary.textContent = `${total} ${data.scopeLabel.toLowerCase()} ${data.deliveryLabel.toLowerCase()} result(s) at UBC ${data.campusLabel} for ${data.programLabel}${yearLabel}${data.term === "auto" ? ", both winter terms" : ""}.${showing}${fallbackNote} `;
+  const termLabel = data.term === "auto" ? "both winter terms" : `Winter Term ${data.term === "t1" ? "1" : "2"}`;
+  searchSummary.textContent = `${total} ${data.scopeLabel.toLowerCase()} ${data.deliveryLabel.toLowerCase()} result(s) at UBC ${data.campusLabel} for ${data.programLabel}${yearLabel}, ${termLabel}.${showing}${fallbackNote} `;
   appendUBCLink(searchSummary, data.requirementsUrl, "View the official source ↗");
 }
 async function loadSearchPage(page) {
@@ -1848,9 +1865,18 @@ document.querySelector("#view-all-courses").addEventListener("click", async () =
 });
 searchForm.addEventListener("submit", async event => {
   closeCourseSuggestions();
-  event.preventDefault(); if (advancedOpen && (!searchCampus.value || !searchProgram.value || !searchYear.value || (searchSpecialization.required && !searchSpecialization.value))) { searchSummary.textContent = "Choose campus, faculty/program, specialization when applicable, and year before searching."; return; } const request = searchInput.value.trim(); const query = extractSearchTerms(request) || request; const term = advancedOpen ? (searchTerm.value === "auto" ? inferTerm(request) : searchTerm.value) : "auto"; const button = searchForm.querySelector("button[type=submit]");
+  event.preventDefault();
+  if (advancedOpen && (!searchCampus.value || !searchProgram.value || !searchYear.value || (searchSpecialization.required && !searchSpecialization.value))) {
+    searchSummary.textContent = "Choose campus, faculty/program, specialization when applicable, and year before searching.";
+    return;
+  }
+  const { query, term: detectedTerm } = parseCourseSearch(searchInput.value.trim());
+  const term = advancedOpen && searchTerm.value !== "auto" ? searchTerm.value : detectedTerm;
   if (advancedOpen) { plannerStore.profile = { program: searchProgram.value, specialization: searchSpecialization.value, specializationName: searchSpecialization.selectedOptions[0]?.textContent || "", campus: searchCampus.value, programYear: searchYear.value }; if (!auditMatchesProfile()) plannerStore.degreeAudit = null; plannerStore.preferences = { ...plannerStore.preferences, campus: searchCampus.value, deliveryMode: searchDelivery.value }; persistPlannerStore(); renderDegreeAudit(); }
-  searchSummary.textContent = advancedOpen ? `Searching ${searchCampus.options[searchCampus.selectedIndex].text} for ${term === "auto" ? "both winter terms" : `Winter Term ${term === "t1" ? "1" : "2"}`}…` : "Searching the public catalog across both campuses and winter terms…"; searchPagination.hidden = true; searchPagination.innerHTML = ""; searchResults.innerHTML = "";
+  const campusLabel = advancedOpen ? searchCampus.selectedOptions[0].textContent : "both campuses";
+  const termLabel = term === "auto" ? "both winter terms" : `Winter Term ${term === "t1" ? "1" : "2"}`;
+  searchSummary.textContent = `Searching ${campusLabel} for ${termLabel}…`;
+  searchPagination.hidden = true; searchPagination.innerHTML = ""; searchResults.innerHTML = "";
   activeSearchRequest = { query, term, program: searchProgram.value, specialization: searchSpecialization.value, specializationName: searchSpecialization.selectedOptions[0]?.textContent || "", year: searchYear.value, scope: searchScope.value, campus: searchCampus.value, delivery: searchDelivery.value, advanced: advancedOpen ? "1" : "0" };
   resultPageCount = 0;
   await loadSearchPage(1);

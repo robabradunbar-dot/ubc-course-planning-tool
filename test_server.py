@@ -3,6 +3,7 @@ from unittest.mock import patch
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 import json
+import os
 import random
 import shutil
 import subprocess
@@ -17,6 +18,58 @@ class CourseSearchParameterTests(unittest.TestCase):
         # A subject directory is process-cached in production. Isolate each mock
         # fixture so a previous test cannot provide this test's directory.
         course_subjects.cache_clear()
+        self.addCleanup(course_subjects.cache_clear)
+
+    def test_winter_term_search_across_the_subject_directory(self):
+        # Use the official directory snapshot when supplied, with no live
+        # requests in the regression suite or dependency on which classes run.
+        snapshot = os.environ.get("PLANNER_SUBJECT_DIRECTORY_HTML")
+        directory = Path(snapshot).read_bytes() if snapshot else b"""
+            <option value="1725">Sociology (Vancouver)</option>
+            <option value="1556">Sociology (Okanagan)</option>
+            <option value="1810">Computer Science (Vancouver)</option>
+            <option value="1635">Philosophy (Vancouver)</option>
+            <option value="1507">Arts and Science Interdisciplinary Courses (Vancouver)</option>
+            <option value="1922">Forestry Online Professional Education (Vancouver)</option>
+            <option value="1572">Earth, Environmental, and Geographic Sciences (Okanagan)</option>
+        """
+        periods = {
+            (server.CAMPUSES[campus]["id"], period): (campus, term)
+            for term, campuses in server.TERMS.items()
+            for campus, period in campuses.items()
+        }
+
+        def fake_get(url):
+            if url == server.COURSE_SEARCH:
+                return directory
+            args = parse_qs(urlparse(url).query)
+            campus, term = periods[args["campus"][0], args["academic_period"][0]]
+            subject_id = args.get("subject", [""])[0]
+            title = args.get("title", [""])[0]
+            matching = [
+                row for row in subjects if row["campus"] == campus
+                and (row["id"] == subject_id or row["name"].casefold() == title.casefold())
+            ]
+            suffix = "V" if campus == "vancouver" else "O"
+            number = "100" if term == "t1" else "200"
+            cards = "".join(
+                f'<article class="relative shadow ubc-card"><span class="field--name-title">Example course</span>'
+                f'Course Code: TEST_{suffix} {number}<div data-course-id="{row["id"]}-{term}"></div></article>'
+                for row in matching
+            )
+            return f"Displaying 1 - {len(matching)} of {len(matching)} courses{cards}".encode()
+
+        with patch.dict(server.SEARCH_CANDIDATE_CACHE, clear=True), patch("server.get", side_effect=fake_get):
+            subjects = course_subjects()
+            self.assertTrue(subjects)
+            for subject in subjects:
+                for query in (subject["name"], subject["name"] + " courses"):
+                    for term in ("t1", "t2"):
+                        with self.subTest(query=query, campus=subject["campus"], term=term):
+                            groups, *_ = search_candidates(query, term, "", "", "", "", "required", "all", "all", False)
+                            expected = (f'{subject["id"]}-{term}', subject["campus"])
+                            self.assertIn(expected, [(course["id"], campus) for course, _, campus in groups])
+                            self.assertEqual({course_term for _, course_term, _ in groups}, {term})
 
     def test_randomized_100_course_search_matrix_with_code_full_and_short_queries(self):
         subjects = [
@@ -69,7 +122,7 @@ class CourseSearchParameterTests(unittest.TestCase):
                 compact = search_candidates("ai100", "auto", "", "", "", "", "required", "all", "all", False)
                 spaced = search_candidates("ai 100", "auto", "", "", "", "", "required", "all", "all", False)
                 self.assertEqual(compact, spaced)
-                search.assert_called_once_with("ai 100")
+                search.assert_called_once_with("ai 100", "auto")
         finally:
             server.SEARCH_CANDIDATE_CACHE.clear()
 
@@ -122,7 +175,7 @@ class CourseSearchParameterTests(unittest.TestCase):
     def test_search_frontend_is_cache_busted_after_local_server_restarts(self):
         page = Path(__file__).with_name("index.html").read_text()
         server = Path(__file__).with_name("server.py").read_text()
-        self.assertIn('src="app.js?v=disk-schedule-1"', page)
+        self.assertRegex(page, r'src="app\.js\?v=[\w-]+"')
         self.assertIn('self.send_header("Cache-Control", "no-store, max-age=0")', server)
 
     def test_local_server_logging_never_blocks_on_reverse_dns(self):
@@ -299,7 +352,7 @@ class CourseSearchParameterTests(unittest.TestCase):
     def test_docker_runtime_contains_only_application_assets_and_never_bundles_schedule_json(self):
         dockerfile = Path(__file__).with_name("Dockerfile").read_text()
         ignored = Path(__file__).with_name(".dockerignore").read_text()
-        self.assertIn("COPY server.py app.js index.html styles.css ./", dockerfile)
+        self.assertIn("COPY server.py app.js index.html styles.css favicon.svg ./", dockerfile)
         self.assertNotIn("COPY .", dockerfile)
         self.assertIn("HEALTHCHECK", dockerfile)
         self.assertIn("ubcschedule.json", ignored)

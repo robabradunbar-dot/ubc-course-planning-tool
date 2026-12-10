@@ -24,7 +24,7 @@ class CloudflareBuildTests(unittest.TestCase):
                 "public", "server.py", "worker.py", "wrangler.jsonc", "pyproject.toml",
             })
             self.assertEqual({path.name for path in (stage / "public").iterdir()}, {
-                "index.html", "app.js", "styles.css", "_headers",
+                "index.html", "app.js", "styles.css", "favicon.svg", "_headers",
             })
             self.assertIn('name="planner-storage" content="browser"', (stage / "public/index.html").read_text())
 

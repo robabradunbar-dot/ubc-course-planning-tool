@@ -7,7 +7,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PLANNER_PORT=8000
 
 WORKDIR /app
-COPY server.py app.js index.html styles.css ./
+COPY server.py app.js index.html styles.css favicon.svg ./
 
 VOLUME ["/data"]
 EXPOSE 8000

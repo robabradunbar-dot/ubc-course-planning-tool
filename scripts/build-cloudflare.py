@@ -12,7 +12,7 @@ def build(destination: Path):
         raise ValueError("Choose an empty staging directory.")
     public = destination / "public"
     public.mkdir()
-    for filename in ("app.js", "styles.css"):
+    for filename in ("app.js", "styles.css", "favicon.svg"):
         shutil.copyfile(ROOT / filename, public / filename)
     index = (ROOT / "index.html").read_text(encoding="utf-8")
     index = index.replace("<head>", '<head>\n    <meta name="planner-storage" content="browser" />', 1)
