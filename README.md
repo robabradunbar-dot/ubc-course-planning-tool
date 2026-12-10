@@ -14,7 +14,11 @@ Meeting edits can retain overlaps between a course's own lecture, discussion, or
 
 ## Start from the terminal
 
-When you open this project folder in VS Code, the **Start UBC planner server** task starts the server automatically. If VS Code prompts, choose **Allow Automatic Tasks in Folder**. You can also enable it through the Command Palette: **Tasks: Manage Automatic Tasks in Folder**. The task uses `planner-data` for saved schedules and skips startup if its port is already occupied. Stop it with **Tasks: Terminate Task** or Control-C in its dedicated terminal.
+When you open this project folder in VS Code, the **Start UBC planner server** task checks for updates on the current branch's upstream, usually `origin/main`, before starting the server. It accepts fast-forward updates and preserves local commits and files. If Git is offline, authentication fails, or the update would overwrite your work, the task reports the problem in its terminal and continues with your local checkout.
+
+The startup terminal shows whether your local commits match the upstream, how far they differ, and whether you have uncommitted file changes. If the GitHub CLI (`gh`) is signed in with access to the repository, it also shows the account that last updated the tracked GitHub branch, such as the person who pushed or merged a pull request.
+
+If VS Code prompts, choose **Allow Automatic Tasks in Folder**. You can also enable it with **Tasks: Manage Automatic Tasks in Folder** in the Command Palette. The task uses `planner-data` for saved schedules. If its port is already occupied, it leaves the server running. Use **Tasks: Terminate Task** or Control-C in the task terminal to stop it.
 
 The same launcher can be used from Terminal (it finds a working Python 3.10+ installation, including uv-managed Python):
 
@@ -22,6 +26,8 @@ The same launcher can be used from Terminal (it finds a working Python 3.10+ ins
 cd "/Users/robertabra-dunbar/UBC Course Planning Tool"
 bash .vscode/start-server.sh
 ```
+
+To check for upstream updates from Terminal before starting, run `bash .vscode/start-server.sh --sync`.
 
 To run the server directly instead:
 

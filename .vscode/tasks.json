@@ -5,11 +5,11 @@
       "label": "Start UBC planner server",
       "type": "process",
       "command": "/bin/bash",
-      "args": ["${workspaceFolder}/.vscode/start-server.sh"],
+      "args": ["${workspaceFolder}/.vscode/start-server.sh", "--sync"],
       "options": { "cwd": "${workspaceFolder}" },
       "runOptions": { "runOn": "folderOpen", "instanceLimit": 1 },
       "presentation": {
-        "reveal": "silent",
+        "reveal": "always",
         "panel": "dedicated",
         "showReuseMessage": false
       },
