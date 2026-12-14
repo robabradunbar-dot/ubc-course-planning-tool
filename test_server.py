@@ -380,7 +380,7 @@ class CourseSearchParameterTests(unittest.TestCase):
         app = Path(__file__).with_name("app.js").read_text()
         self.assertIn('"namedCourseConfidence": "exact" if exact_named_requirements else "reference"', server)
         self.assertIn('audit.ruleMetadata.namedCourseConfidence === "exact"', app)
-        self.assertIn("rules ${audit.ruleMetadata.version}", app)
+        self.assertNotIn("rules ${audit.ruleMetadata.version}", app)
 
     def test_schedule_scenarios_are_term_specific_capped_and_selectable_when_adding_courses(self):
         page = Path(__file__).with_name("index.html").read_text()
@@ -468,7 +468,7 @@ class CourseSearchParameterTests(unittest.TestCase):
         self.assertIn("searchAuditCourse(record.course.code)", app)
         self.assertIn('details.querySelector(".remove-record-detail").addEventListener', app)
         self.assertIn("removeCompletedCourse(record.id, true)", app)
-        self.assertIn(".record-search:hover { background:#176449", page)
+        self.assertIn(".record-search:hover { background:var(--primary)", page)
 
     def test_academic_record_uses_separate_cards_for_calendar_transfer_and_history(self):
         page = Path(__file__).with_name("index.html").read_text()
@@ -485,7 +485,7 @@ class CourseSearchParameterTests(unittest.TestCase):
     def test_registration_readiness_surfaces_local_and_workday_recheck_checks(self):
         page = Path(__file__).with_name("index.html").read_text()
         app = Path(__file__).with_name("app.js").read_text()
-        self.assertIn('id="registration-readiness-title">Registration readiness</h2>', page)
+        self.assertIn('id="registration-readiness-title">Registration checks</h2>', page)
         self.assertIn('id="refresh-registration-readiness"', page)
         self.assertIn("UBC Course Modes of Delivery", page)
         self.assertIn("function renderRegistrationReadiness()", app)
@@ -531,7 +531,7 @@ class CourseSearchParameterTests(unittest.TestCase):
         app = Path(__file__).with_name("app.js").read_text()
         self.assertIn('id="planned-courses-title">Classes in calendar</h2>', page)
         self.assertIn('id="planned-courses"', page)
-        self.assertIn(".completed-course-select:hover strong,.planned-course-record:hover strong { color:#176449", page)
+        self.assertIn(".completed-course-select:hover strong,.planned-course-record:hover strong { color:var(--primary)", page)
         self.assertIn("function renderPlannedCourses()", app)
         self.assertIn('button.dataset.plannedCourseId = entry.id', app)
         self.assertIn('function selectPlannedCourse(entryId, planId = "", selectedPeriodKey = "")', app)
@@ -612,7 +612,7 @@ class CourseSearchParameterTests(unittest.TestCase):
         page = Path(__file__).with_name("index.html").read_text()
         server = Path(__file__).with_name("server.py").read_text()
         self.assertIn("<title>Course Campus</title>", page)
-        self.assertIn('<h1 class="brand-lockup" aria-label="Course Campus">', page)
+        self.assertIn('<h1 class="brand-lockup">', page)
         self.assertIn('aria-label="Course Campus home"', page)
         self.assertEqual(page.count('id="course-campus-mark"'), 1)
         self.assertEqual(page.count('<use href="#course-campus-mark" />'), 2)
@@ -666,15 +666,15 @@ class CourseSearchParameterTests(unittest.TestCase):
         app = Path(__file__).with_name("app.js").read_text()
         self.assertIn('id="add-course-availability-note"', page)
         self.assertIn("function currentPlanningPeriod(now = new Date())", app)
-        self.assertIn("const available = isNearestPlanningPeriod() ? course.sections.filter(section => /\\bopen\\b/i.test(section.status)) : course.sections;", app)
-        self.assertIn("addCourseYear.addEventListener(\"change\", () => refreshAddOptions())", app)
+        self.assertIn("!isNearestPlanningPeriod() || /^open$/i.test(section.status)", app)
+        self.assertIn("selectedPlanningYear(addCourseYear,", app)
         self.assertIn("addCourseTerm.addEventListener(\"change\", () => refreshAddOptions())", app)
 
     def test_course_selection_allows_conflicts_for_later_resolution(self):
         app = Path(__file__).with_name("app.js").read_text()
         self.assertNotIn("function sectionConflictsWithPlanningPeriod(course, section", app)
         self.assertIn("function selectableSections(course)", app)
-        self.assertIn("return available;", app)
+        self.assertIn("deliveryMatches(section, course.deliveryFilter)", app)
         self.assertIn('openConflictDialog("add")', app)
 
     def test_import_and_add_conflicts_offer_resolution_or_visible_later_warning(self):
@@ -766,7 +766,8 @@ class CourseSearchParameterTests(unittest.TestCase):
         self.assertIn('id="calendar-term"', page)
         for term in ('value="s1"', 'value="s2"', 'value="t1"', 'value="t2"'):
             self.assertIn(term, page)
-        self.assertIn("for (let year = currentYear; year <= 2100; year++)", app)
+        self.assertIn("currentYear, currentYear + 1, currentYear + 2", app)
+        self.assertIn('new Option("Other year…", "other")', app)
         self.assertIn("calendarYear.addEventListener(\"change\", changeCalendarPeriod)", app)
         self.assertIn("calendarTerm.addEventListener(\"change\", changeCalendarPeriod)", app)
 
@@ -856,6 +857,20 @@ class CourseSearchParameterTests(unittest.TestCase):
 
     def test_automatic_term_searches_both_winter_terms(self):
         self.assertEqual(("t1", "t2"), terms_to_search("auto"))
+
+    def test_common_search_phrases_and_spelling(self):
+        subjects = [
+            {"id": "1", "name": "Psychology", "campus": "vancouver"},
+            {"id": "2", "name": "English", "campus": "vancouver"},
+        ]
+        with patch("server.course_subjects", return_value=subjects):
+            for query, subject_id in (("intro psych", "1"), ("english first year", "2")):
+                subject, _ = resolve_subject(query, "vancouver")
+                params = build_search_params(query, "t1", subject_id=subject["id"])
+                self.assertEqual((params["subject"], params["course_number"]), (subject_id, "1"))
+            self.assertEqual(server.search_spelling_suggestion("pyschology", "all"), "Psychology")
+            self.assertEqual(server.search_spelling_suggestion("pyschology 101", "all"), "")
+            self.assertEqual(build_search_params("Introduction to Cognitive Systems", "t1")["title"], "Introduction to Cognitive Systems")
 
     def test_basic_search_expands_to_both_campuses_and_winter_terms(self):
         course = {"code": "TEST_V 101", "id": "test", "title": "Test"}

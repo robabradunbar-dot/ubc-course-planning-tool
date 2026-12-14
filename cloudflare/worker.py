@@ -30,7 +30,10 @@ def worker_get(url):
             "signal": AbortSignal.timeout(12_000),
             "headers": {"User-Agent": "Course-Campus/1.0 (public course planner)"},
         }, dict_converter=Object.fromEntries)
-        response = run_sync(fetch(url, options))
+        try:
+            response = run_sync(fetch(url, options))
+        except Exception as error:
+            raise OSError("The public UBC source could not be reached.") from error
         if response.status in (301, 302, 303, 307, 308):
             location = response.headers.get("Location")
             if not location:

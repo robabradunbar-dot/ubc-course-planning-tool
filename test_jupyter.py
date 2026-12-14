@@ -156,18 +156,20 @@ window.addEventListener('load', async () => {
     check(rect.left >= 0 && rect.right <= innerWidth, 'Logo must fit the viewport');
   }
   check(document.querySelector('.site-brand').ariaLabel === 'Course Campus home', 'Logo must retain its accessible Home link');
+  applyPlannerTheme(false);
   check(getComputedStyle(document.querySelector('#course-search button[type="submit"]')).backgroundColor === 'rgb(23, 100, 73)', 'Search action must use the green theme');
   const groups = {
     home: ['#course-search'],
-    calendar: ['#calendar', '#details', '#schedule-comparison', '#planned-courses', '#completed-courses'],
-    ready: ['#registration-readiness', '#transfer-credit-form'],
-    audit: ['#degree-audit']
+    calendar: [innerWidth <= 720 ? '#calendar-agenda' : '#calendar', '#details', '#schedule-comparison', '#planned-courses', '#completed-courses'],
+    ready: ['#registration-readiness'],
+    audit: ['#degree-audit', '#transfer-credit-form']
   };
   for (const [view, tools] of Object.entries(groups)) {
     document.querySelector('.site-nav [data-view="' + view + '"]').click();
     check([...document.querySelectorAll('main > [data-page]')].filter(p => p.getClientRects().length).length === 1, 'Only one page should show: ' + view);
     for (const tool of tools) check(visible(tool), 'Missing tool: ' + tool);
-    check(visible('.notice') && visible('.sources-footer'), 'Missing shared warning or footer: ' + view);
+    check(visible('.sources-footer .notice'), 'Missing shared warning or footer: ' + view);
+    check(visible('.hero') === (view === 'home'), 'Only Home should display the hero');
     check(document.querySelector('.site-nav [aria-current="page"]').dataset.view === view, 'Wrong active navigation');
     check(document.title.startsWith('Course Campus · '), 'Every page must use the Course Campus title');
     check(document.documentElement.scrollWidth <= innerWidth, 'Page overflows viewport: ' + view);
@@ -175,9 +177,15 @@ window.addEventListener('load', async () => {
   const menu = document.querySelector('.save-restore-menu'); menu.open = true;
   const bounds = document.querySelector('.planner-data-actions').getBoundingClientRect();
   check(bounds.left >= 0 && bounds.right <= innerWidth, 'Save and Restore menu overflows viewport');
-  menu.open = false;
+  menu.querySelector('button').dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}));
+  check(!menu.open && document.activeElement === menu.querySelector('summary'), 'Escape must close Save and Restore and restore focus');
+  themeToggle.click();
+  check(document.documentElement.dataset.theme === 'dark' && getComputedStyle(document.body).colorScheme === 'dark', 'Dark mode must apply the dark theme');
+  themeToggle.click();
   await new Promise(resolve => setTimeout(resolve, 200));
   check(document.querySelector('#calendar-storage-status').textContent.includes('Loaded ubcschedule.json.'), 'Saved schedule must hydrate before edits');
+  calendarView.value = 'week';
+  plannerStore.preferences.calendarView = 'week';
   showPlannerPage('home');
   const enterQuery = value => {
     searchInput.focus();
@@ -288,7 +296,7 @@ window.addEventListener('load', async () => {
   await new Promise(resolve => setTimeout(resolve, 200));
   check(!document.querySelector('#audit-search-program').disabled, 'Campus faculty options must finish loading');
   check(document.documentElement.scrollWidth <= innerWidth, 'Audit filters must fit the viewport');
-  document.querySelector('.site-nav [data-view="ready"]').click();
+  document.querySelector('.site-nav [data-view="audit"]').click();
   const exam = async (source, subject, score, diploma = '') => {
     change('#transfer-credit-form [name="source"]', source);
     change('#transfer-credit-form [name="campus"]', 'vancouver');
@@ -346,6 +354,21 @@ window.addEventListener('load', async () => {
   check(!transferFields.credits.readOnly && visible('#transfer-other-score-label'), 'Other exams must allow a manual award and score');
   transferCreditForm.requestSubmit();
   check(plannerStore.transferCredits.some(record => record.originalCourse === 'Other exam' && record.examScore === '85%'), 'Other exam score must be stored');
+  const otherRecord = plannerStore.transferCredits.find(record => record.originalCourse === 'Other exam');
+  editTransferRecord(otherRecord);
+  transferFields.notes.value = 'Reviewed';
+  transferCreditForm.requestSubmit();
+  await diskWriteQueue;
+  check(plannerStore.transferCredits.find(record => record.id === otherRecord.id)?.notes === 'Reviewed' && transferActionStatus.textContent.includes('updated'), 'Editing an award should retain its ID and confirm the save');
+  document.querySelector(`[data-transfer-credit-id="${otherRecord.id}"]`).click();
+  await diskWriteQueue;
+  check(!plannerStore.transferCredits.some(record => record.id === otherRecord.id) && transferActionStatus.textContent.includes('removed'), 'Removal must replace the save confirmation');
+  const bulk = document.querySelector('#transfer-bulk-form');
+  bulk.elements.campus.value = 'vancouver'; bulk.elements.source.value = 'Other';
+  bulk.elements.awards.value = 'First award\\t3\\tHIST 100\\nSecond award\\t6';
+  bulk.requestSubmit();
+  await diskWriteQueue;
+  check(plannerStore.transferCredits.filter(record => record.originalCourse.endsWith('award')).length === 2 && document.querySelector('#transfer-bulk-status').textContent.includes('2 transfer-credit'), 'A valid paste must save both awards together');
   check(document.documentElement.scrollWidth <= innerWidth, 'Transfer credit form must fit the viewport');
   document.querySelector('.site-nav [data-view="calendar"]').click();
   activeYear = currentYear + 1; activeTerm = 't1'; calendarYear.value = String(activeYear); calendarTerm.value = 't1';
@@ -486,6 +509,7 @@ window.addEventListener('load', async () => {
   const plainText = '<em data-review-marker>Literal course text</em>';
   const importedPlanner = defaultPlannerStore();
   importedPlanner.calendar.selectedPeriod = {sessionYear: currentYear + 1, term: 't1'};
+  importedPlanner.preferences.calendarView = 'week';
   window.confirm = () => true;
   await importPlannerData(new File([JSON.stringify(importedPlanner)], 'planner.json', {type:'application/json'}));
   await diskWriteQueue;
@@ -498,11 +522,16 @@ window.addEventListener('load', async () => {
     bookingSections:[lecture, {...lecture, section:'002', days:['Tue']}, discussion, lab]};
   const lectureOnly = {...course, id:'single-lecture', code:'TEST_V 107', sections:[lecture], bookingSections:[lecture]};
   const unavailable = {...course, id:'unavailable', code:'TEST_V 108', sections:[], bookingSections:[]};
+  const filtered = JSON.parse(JSON.stringify({...lectureOnly, deliveryFilter:'no-online',
+    bookingSections:[lecture,{...lecture,section:'005', delivery:'Online'}]}));
+  openAddCourseDialog(filtered,[filtered]);
+  check(addCourseComponents.querySelector('select').options.length === 2 && !addCourseSubmit.disabled, 'No online should show the one allowed lecture even after JSON transport');
+  document.querySelector('#cancel-add-course').click();
   renderSearch([course, lectureOnly, unavailable]);
   check(searchResults.querySelector('p').textContent.startsWith(plainText) && !searchResults.querySelector('[data-review-marker]'), 'Catalogue text must render literally');
   const [addButton, lectureOnlyButton, unavailableButton] = searchResults.querySelectorAll('.add-course');
   lectureOnlyButton.click();
-  check(addCourseRequirements.textContent === 'Still to choose: lecture section.', 'The popup must only list the components a course requires');
+  check(!addCourseSubmit.disabled && addCourseComponents.querySelector('select').value === '0', 'The only section should be selected automatically');
   document.querySelector('#cancel-add-course').click();
   unavailableButton.click();
   check(addCourseRequirements.textContent.includes('No complete set of sections') && addCourseSubmit.disabled, 'An unavailable offering must explain why it cannot be added');
@@ -521,12 +550,14 @@ window.addEventListener('load', async () => {
       field.dispatchEvent(new Event('change'));
     });
   };
-  check(addCourseSubmit.disabled, 'Do not enable save until all components are chosen');
-  check(['lecture section', 'discussion section', 'laboratory section'].every(label => addCourseRequirements.textContent.includes(label)), 'The popup must name every unfilled component');
+  check(!addCourseRequirements.classList.contains('missing-choices'), 'Do not show red validation before submission');
+  check(addCourseRequirements.textContent.includes('lecture section') && !addCourseRequirements.textContent.includes('discussion section'), 'Only the lecture should remain unset');
+  addCourseForm.requestSubmit();
+  check(addCourseRequirements.classList.contains('missing-choices') && !activePlanEntries().length, 'An incomplete booking must show validation and leave the schedule untouched');
   const lecturePicker = addCourseComponents.querySelector('select');
   lecturePicker.value = '0';
   lecturePicker.dispatchEvent(new Event('change'));
-  check(!addCourseRequirements.textContent.includes('lecture section') && addCourseRequirements.textContent.includes('discussion section') && addCourseSubmit.disabled, 'Choosing a section must remove it from the outstanding choices');
+  check(addCourseRequirements.textContent === 'Ready to add to your calendar.', 'Choosing the lecture should complete the booking');
   const nativeScrollIntoView = Element.prototype.scrollIntoView;
   const scrolledTo = [];
   Element.prototype.scrollIntoView = function(options) {
@@ -538,10 +569,28 @@ window.addEventListener('load', async () => {
   addCourseForm.requestSubmit();
   check(activePlanEntries()[0]?.selectedSections.map(part => part.section).join(',') === '001,D01,L01', 'Adding a class must save all chosen components');
   const addedId = activePlanEntries()[0]?.id;
-  check(!addDialog.open && visible('#calendar-page') && location.hash === '#calendar', 'Adding a class must close the picker and open Calendar');
+  check(!addDialog.open && visible('#home-page') && visible('#booking-feedback'), 'Adding a class should stay on results and show confirmation');
+  document.querySelector('#view-booked-course').click();
+  check(visible('#calendar-page') && location.hash === '#calendar', 'View in calendar must open the calendar');
   check(activeYear === currentYear + 2 && activeTerm === 't2', 'Calendar must open to the year and term chosen in the picker');
   check(scrolledTo.at(-1)?.dataset.entryId === addedId && document.activeElement === scrolledTo.at(-1), 'Calendar must scroll and focus the class just added');
   check([...calendar.querySelectorAll('.recently-added')].length === 3, 'Every displayed component should briefly highlight');
+  const savedCredits = plannerStore.transferCredits;
+  const takenCourse = {id:'taken-fixture', code:'TEST_V 102', title:'Completed course', credits:3, term:'t2', campus:'Vancouver'};
+  markSearchCourseTaken(takenCourse);
+  check(validatePlannerStore(plannerStore).completedCourses[0]?.attempts[0].period === null, 'Completed courses added from search must keep an unknown term after normalization');
+  const transferFixture = (name, campus, status, code) => normalizedTransferCredit({campus, source:'Other', originalCourse:name, credits:3, application:'program', status, ubcEquivalent:code});
+  plannerStore.transferCredits = [
+    transferFixture('Award', 'vancouver', 'confirmed', 'TEST_V 110'),
+    transferFixture('Duplicate completed course', 'vancouver', 'confirmed', 'TEST_V 102'),
+    transferFixture('Okanagan award', 'okanagan', 'confirmed', 'TEST_O 108'),
+    transferFixture('Unconfirmed award', 'vancouver', 'unconfirmed', 'TEST_V 109')
+  ];
+  const auditTotals = auditCreditTotals({campus:'vancouver', requiredCodes:['TEST_V 102','TEST_V 110']});
+  check(auditTotals.completedCredits === 3 && auditTotals.program === 3, 'Count known completed and eligible transfer credits once and exclude unconfirmed and other-campus awards');
+  check(auditTotals.completed.has('TEST_V 102') && auditTotals.completed.has('TEST_V 110'), 'Completed courses and confirmed equivalents should satisfy named-course matches');
+  plannerStore.transferCredits = savedCredits;
+  plannerStore.completedCourses = [];
   await new Promise(resolve => setTimeout(resolve, 2600));
   check(!calendar.querySelector('.recently-added'), 'The highlight should disappear after a short interval');
   showPlannerPage('home');
@@ -550,9 +599,22 @@ window.addEventListener('load', async () => {
   chooseAddedSections(1); addCourseForm.requestSubmit();
   const savedCourse = activePlanEntries()[0];
   check(activePlanEntries().length === 1 && savedCourse.selectedSections.map(part => part.section).join(',') === '002,D01,L01', 'Rebooking must replace the old lecture instead of duplicating it');
-  check(visible('#calendar-page') && !addDialog.open && conflictDialog.open && !calendar.querySelector('.recently-added'), 'Keep the conflict prompt active after switching to Calendar');
+  check(visible('#home-page') && !addDialog.open && conflictDialog.open && document.querySelector('#conflict-meetings').textContent.includes('09:00'), 'Explain the overlapping time while keeping the search results');
   solveLaterButton.click();
+  document.querySelector('#view-booked-course').click();
   check(scrolledTo.at(-1)?.dataset.entryId === addedId && calendar.querySelector('.recently-added.has-conflict'), 'Reveal overlapping meetings after the user closes the conflict prompt');
+  const competing = normalizedEntry({...savedCourse, id:'course-with-cross-conflict', course:{...savedCourse.course, code:'TEST 209', canonicalCode:'TEST_V 209'}});
+  activePlanEntries().push(competing);
+  openConflictDialog('add');
+  solveNowButton.click();
+  check(conflictChoices.querySelectorAll('.change-meeting').length >= 2, 'Cross-course conflicts should offer alternative sections');
+  const removal = [...conflictChoices.querySelectorAll('input')].find(input => input.value === competing.id);
+  removal.click(); applyConflictResolutionButton.click();
+  check(!activePlanEntries().includes(competing), 'Only the selected course should be removed from the plan');
+  if (conflictDialog.open) solveLaterButton.click();
+  document.querySelector('#undo-conflict-removal').click();
+  check(activePlanEntries().includes(competing), 'Undo should restore the removed course to the same plan');
+  activePlanForPeriod().entries = activePlanEntries().filter(entry => entry.id !== competing.id);
   Element.prototype.scrollIntoView = nativeScrollIntoView;
   newSchedulePlanButton.click(); newSchedulePlanButton.click();
   const planB = plansForPeriod().find(plan => plan.name === 'Plan B');
@@ -623,7 +685,7 @@ window.addEventListener('load', async () => {
                     self.assertTrue(all(request.path == mount + "api/suggestions" for request in suggestion_requests))
                     match = re.search(r'<pre id="navigation-test">(.*?)</pre>', result.stdout, re.S)
                     self.assertIsNotNone(match, "Browser test did not finish: " + result.stderr[-1000:])
-                    self.assertEqual(match.group(1), "NAVIGATION PASS")
+                    self.assertEqual(match.group(1), "NAVIGATION PASS", match.group(1))
                     self.assertTrue(any(urlparse(path).path.endswith('/api/degree-audit') for path in requests), requests)
                     self.assertTrue(any("browse=1" in path for path in requests), requests)
                     search_pages = [parse_qs(urlparse(path).query).get("page", ["1"])[0] for path in requests if urlparse(path).path.endswith("/api/search")]

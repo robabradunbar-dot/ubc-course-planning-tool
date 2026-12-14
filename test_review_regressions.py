@@ -151,6 +151,38 @@ class PlannerHTTPTests(unittest.TestCase):
         self.assertEqual([s["component"] for s in course["sections"]], ["Lecture"])
         self.assertEqual({s["component"] for s in course["bookingSections"]}, {"Laboratory", "Lecture"})
 
+    def test_faculty_directory_outage_keeps_both_campuses_available(self):
+        with patch.object(server, "campus_faculties", side_effect=OSError("UBC unavailable")):
+            for campus, faculty in (("vancouver", "Arts"), ("okanagan", "Engineering")):
+                with self.subTest(campus=campus):
+                    status, headers, body = self.request("GET", "/api/faculties?campus=" + campus)
+                    self.assertEqual(status, 200)
+                    self.assertEqual(headers["X-Planner-Faculty-Source"], "reference")
+                    self.assertIn(faculty, json.loads(body))
+
+    def test_basic_search_previews_without_sections_then_excludes_online_meetings(self):
+        course = {"id": "fixture", "code": "NURS_V 180", "title": "Stress and Strategies"}
+        sections = [
+            {"section": "001", "component": "Lecture", "delivery": "In person"},
+            {"section": "002", "component": "Lecture", "delivery": "Online"},
+            {"section": "003", "component": "Lecture", "delivery": "Hybrid"},
+        ]
+        params = "/api/search?query=NURS+180&term=t1&delivery=no-online"
+        with patch.dict(server.SEARCH_CANDIDATE_CACHE, clear=True), \
+             patch.object(server, "broad_search_courses", return_value=[(course, "t1", "vancouver")]) as catalog, \
+             patch.object(server, "resolve_subject", return_value=(None, [])), \
+             patch.object(server, "sections", return_value=sections) as meetings:
+            status, _, body = self.request("GET", params + "&details=0")
+            self.assertEqual(status, 200)
+            self.assertTrue(json.loads(body)["courses"][0]["detailsPending"])
+            meetings.assert_not_called()
+            status, _, body = self.request("GET", params)
+            self.assertEqual(status, 200)
+            result = json.loads(body)["courses"][0]
+            self.assertEqual([section["section"] for section in result["sections"]], ["001", "003"])
+            self.assertEqual(result["deliveryFilter"], "no-online")
+            catalog.assert_called_once_with("NURS 180", "t1", delivery="no-online")
+
     def test_autocomplete_returns_five_distinct_courses_across_campuses(self):
         def row(code, title, version="20260901"):
             return {"attributes": {"field_course_code": code, "title": title, "field_course_instance_id": "DEFINITION_" + version}}

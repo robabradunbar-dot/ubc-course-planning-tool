@@ -6,31 +6,31 @@
     <title>Course Campus</title>
     <meta name="theme-color" content="#176449" />
     <link rel="icon" type="image/svg+xml" sizes="any" href="favicon.svg" />
-    <link rel="stylesheet" href="styles.css?v=course-campus-1" />
+    <link rel="stylesheet" href="styles.css?v=planner-feedback-1" />
     <style>
-      .remove-course { margin-top:16px; border:1px solid #b7cbbd; border-radius:8px; background:#fff; color:#183b30; padding:10px 12px; cursor:pointer; font-weight:750; transition:background .15s, border-color .15s, color .15s; }
+      .remove-course { margin-top:16px; border:1px solid var(--line); border-radius:8px; background:var(--surface); color:var(--ink); padding:10px 12px; cursor:pointer; font-weight:750; transition:background .15s, border-color .15s, color .15s; }
       .remove-course:hover { background:#b42318; border-color:#b42318; color:#fff; }
-      .complete-course { margin:9px 0 0 7px; border:1px solid #18794e; border-radius:8px; background:#fff; color:#18794e; padding:10px 12px; cursor:pointer; font-weight:750; transition:background .15s, border-color .15s, color .15s; }
-      .complete-course:hover { background:#18794e; color:#fff; }.calendar-conflict { color:#a63b10 !important; font-weight:700; margin-top:12px !important; }.calendar-storage-status { color:#61766b; font-size:.76rem; margin-top:10px; min-height:1.1rem; }
-      .completed-course-list,.planned-course-list { display:grid; gap:10px; }.completed-course-record,.planned-course-record { padding:0; }.completed-course-record strong,.planned-course-record strong { display:block; color:#183b30; }.completed-course-record span,.planned-course-record span { display:block; color:#61766b; font-size:.8rem; margin-top:2px; }.academic-record-divider { height:1px; background:#e4ece2; margin:18px 0; }.completed-course-select,.planned-course-record { width:100%; border:0; background:transparent; cursor:pointer; font:inherit; padding:0; text-align:left; }.completed-course-select:hover strong,.planned-course-record:hover strong { color:#176449; text-decoration:underline; text-underline-offset:2px; }.remove-completed-course { margin-top:8px; border:1px solid #b7cbbd; border-radius:6px; background:#fff; color:#183b30; padding:5px 7px; cursor:pointer; font-size:.76rem; font-weight:750; transition:background .15s, border-color .15s, color .15s; }.remove-completed-course:hover,.remove-record-detail:hover { background:#b42318; border-color:#b42318; color:#fff; }.record-search,.remove-record-detail { margin:10px 7px 0 0; border:1px solid #176449; border-radius:8px; background:#fff; color:#176449; padding:9px 11px; cursor:pointer; font-weight:750; transition:background .15s, border-color .15s, color .15s; }.record-search:hover { background:#176449; border-color:#176449; color:#fff; }.remove-record-detail { border-color:#b7cbbd; color:#183b30; }
-      .clear-planner { margin-top:12px; border:1px solid #b7cbbd; border-radius:7px; background:#fff; color:#183b30; padding:7px 9px; cursor:pointer; font-size:.78rem; font-weight:800; transition:background .15s, border-color .15s, color .15s; }.clear-planner:hover { background:#b42318; border-color:#b42318; color:#fff; }.clear-planner-dialog { width:min(540px,calc(100% - 28px)); border:1px solid #e8b4a7; border-radius:14px; color:#183b30; box-shadow:0 18px 55px #183b3044; padding:22px; }.clear-planner-dialog::backdrop { background:#183b3088; }.clear-planner-dialog h2 { margin:0 0 7px; }.clear-planner-dialog p { color:#52695c; line-height:1.45; }.confirm-clear-planner { background:#b42318 !important; border-color:#b42318 !important; color:#fff !important; }.confirm-clear-planner:hover { background:#8f1b12 !important; border-color:#8f1b12 !important; }
-      .remove-taken-dialog { width:min(500px,calc(100% - 28px)); border:1px solid #cbdccf; border-radius:14px; color:#183b30; box-shadow:0 18px 55px #183b3044; padding:22px; }.remove-taken-dialog::backdrop { background:#183b3088; }.remove-taken-dialog h2 { margin:0 0 7px; }.remove-taken-dialog p { color:#52695c; line-height:1.45; }.confirm-remove-taken { background:#b42318 !important; border-color:#b42318 !important; color:#fff !important; }.confirm-remove-taken:hover { background:#8f1b12 !important; border-color:#8f1b12 !important; }
-      .degree-audit-summary { color:#52695c; font-size:.83rem; line-height:1.4; }.degree-audit-list { display:grid; gap:7px; margin-top:11px; }.degree-audit-row { display:flex; justify-content:space-between; gap:10px; align-items:baseline; border-top:1px solid #e4ece2; padding-top:7px; font-size:.8rem; }.degree-audit-row strong { color:#183b30; }.degree-audit-status { font-weight:800; white-space:nowrap; }.degree-audit-status.fulfilled { color:#18794e; }.degree-audit-status.planned { color:#176449; }.degree-audit-status.remaining { color:#a63b10; }.degree-audit-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }.degree-audit-actions button { border:1px solid #176449; border-radius:7px; background:#fff; color:#176449; padding:7px 9px; cursor:pointer; font-size:.78rem; font-weight:800; }.degree-audit-actions button:hover { background:#edf5eb; }.elective-credit-form { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px; }.elective-credit-form label { display:grid; gap:4px; color:#52695c; font-size:.75rem; font-weight:750; }.elective-credit-form input { min-width:0; border:1px solid #b7cbbd; border-radius:6px; padding:6px 7px; font:inherit; }.degree-audit-note { color:#61766b; font-size:.75rem; line-height:1.4; margin:10px 0 0; }
-      .audit-course-search { appearance:none; border:0; background:transparent; color:#183b30; cursor:pointer; font:inherit; font-weight:800; padding:0; text-align:left; text-decoration:underline; text-underline-offset:2px; }.audit-course-search:hover { color:#176449; }
-      .readiness-summary { color:#52695c; font-size:.82rem; line-height:1.4; }.readiness-list { display:grid; gap:9px; margin-top:12px; }.readiness-item { border-left:3px solid #7d8797; padding:7px 0 7px 9px; }.readiness-item strong,.readiness-item span { display:block; }.readiness-item span { color:#52695c; font-size:.78rem; margin-top:2px; line-height:1.4; }.readiness-item.ready { border-color:#18794e; }.readiness-item.warning { border-color:#d97706; }.readiness-item.issue { border-color:#b42318; }.readiness-item a { color:#176449; font-size:.76rem; font-weight:750; }.refresh-readiness { margin-top:12px; border:1px solid #176449; border-radius:7px; background:#fff; color:#176449; padding:7px 9px; cursor:pointer; font-size:.78rem; font-weight:800; }.refresh-readiness:hover { background:#176449; color:#fff; }.readiness-note { color:#61766b; font-size:.75rem; line-height:1.4; margin-top:10px; }
+      .complete-course { margin:9px 0 0 7px; border:1px solid #18794e; border-radius:8px; background:var(--surface); color:#18794e; padding:10px 12px; cursor:pointer; font-weight:750; transition:background .15s, border-color .15s, color .15s; }
+      .complete-course:hover { background:#18794e; color:#fff; }.calendar-conflict { color:var(--warning) !important; font-weight:700; margin-top:12px !important; }.calendar-storage-status { color:var(--muted); font-size:var(--small); margin-top:10px; min-height:1.1rem; }
+      .completed-course-list,.planned-course-list { display:grid; gap:10px; }.completed-course-record,.planned-course-record { padding:0; }.completed-course-record strong,.planned-course-record strong { display:block; color:var(--ink); }.completed-course-record span,.planned-course-record span { display:block; color:var(--muted); font-size:var(--small); margin-top:2px; }.academic-record-divider { height:1px; background:var(--line); margin:18px 0; }.completed-course-select,.planned-course-record { width:100%; border:0; background:transparent; cursor:pointer; font:inherit; padding:0; text-align:left; }.completed-course-select:hover strong,.planned-course-record:hover strong { color:var(--primary); text-decoration:underline; text-underline-offset:2px; }.remove-completed-course { margin-top:8px; border:1px solid var(--line); border-radius:6px; background:var(--surface); color:var(--ink); padding:5px 7px; cursor:pointer; font-size:var(--small); font-weight:750; transition:background .15s, border-color .15s, color .15s; }.remove-completed-course:hover,.remove-record-detail:hover { background:#b42318; border-color:#b42318; color:#fff; }.record-search,.remove-record-detail { margin:10px 7px 0 0; border:1px solid #176449; border-radius:8px; background:var(--surface); color:var(--primary); padding:9px 11px; cursor:pointer; font-weight:750; transition:background .15s, border-color .15s, color .15s; }.record-search:hover { background:var(--primary); border-color:#176449; color:var(--on-primary); }.remove-record-detail { border-color:var(--line); color:var(--ink); }
+      .clear-planner { margin-top:12px; border:1px solid var(--line); border-radius:7px; background:var(--surface); color:var(--ink); padding:7px 9px; cursor:pointer; font-size:var(--small); font-weight:800; transition:background .15s, border-color .15s, color .15s; }.clear-planner:hover { background:#b42318; border-color:#b42318; color:#fff; }.clear-planner-dialog { width:min(540px,calc(100% - 28px)); border:1px solid #e8b4a7; border-radius:14px; color:var(--ink); box-shadow:0 18px 55px #183b3044; padding:22px; }.clear-planner-dialog::backdrop { background:#183b3088; }.clear-planner-dialog h2 { margin:0 0 7px; }.clear-planner-dialog p { color:var(--muted); line-height:1.45; }.confirm-clear-planner { background:#b42318 !important; border-color:#b42318 !important; color:#fff !important; }.confirm-clear-planner:hover { background:#8f1b12 !important; border-color:#8f1b12 !important; }
+      .remove-taken-dialog { width:min(500px,calc(100% - 28px)); border:1px solid var(--line); border-radius:14px; color:var(--ink); box-shadow:0 18px 55px #183b3044; padding:22px; }.remove-taken-dialog::backdrop { background:#183b3088; }.remove-taken-dialog h2 { margin:0 0 7px; }.remove-taken-dialog p { color:var(--muted); line-height:1.45; }.confirm-remove-taken { background:#b42318 !important; border-color:#b42318 !important; color:#fff !important; }.confirm-remove-taken:hover { background:#8f1b12 !important; border-color:#8f1b12 !important; }
+      .degree-audit-summary { color:var(--muted); font-size:var(--small); line-height:1.4; }.degree-audit-list { display:grid; gap:7px; margin-top:11px; }.degree-audit-row { display:flex; justify-content:space-between; gap:10px; align-items:baseline; border-top:1px solid var(--line); padding-top:7px; font-size:var(--small); }.degree-audit-row strong { color:var(--ink); }.degree-audit-status { font-weight:800; white-space:nowrap; }.degree-audit-status.fulfilled { color:#18794e; }.degree-audit-status.planned { color:var(--primary); }.degree-audit-status.remaining { color:var(--warning); }.degree-audit-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }.degree-audit-actions button { border:1px solid #176449; border-radius:7px; background:var(--surface); color:var(--primary); padding:7px 9px; cursor:pointer; font-size:var(--small); font-weight:800; }.degree-audit-actions button:hover { background:var(--soft); }.elective-credit-form { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px; }.elective-credit-form label { display:grid; gap:4px; color:var(--muted); font-size:var(--small); font-weight:750; }.elective-credit-form input { min-width:0; border:1px solid var(--line); border-radius:6px; padding:6px 7px; font:inherit; }.degree-audit-note { color:var(--muted); font-size:var(--small); line-height:1.4; margin:10px 0 0; }
+      .audit-course-search { appearance:none; border:0; background:transparent; color:var(--ink); cursor:pointer; font:inherit; font-weight:800; padding:0; text-align:left; text-decoration:underline; text-underline-offset:2px; }.audit-course-search:hover { color:var(--primary); }
+      .readiness-summary { color:var(--muted); font-size:var(--small); line-height:1.4; }.readiness-list { display:grid; gap:9px; margin-top:12px; }.readiness-item { border-left:3px solid #7d8797; padding:7px 0 7px 9px; }.readiness-item strong,.readiness-item span { display:block; }.readiness-item span { color:var(--muted); font-size:var(--small); margin-top:2px; line-height:1.4; }.readiness-item.ready { border-color:#18794e; }.readiness-item.warning { border-color:#d97706; }.readiness-item.issue { border-color:#b42318; }.readiness-item a { color:var(--primary); font-size:var(--small); font-weight:750; }.refresh-readiness { margin-top:12px; border:1px solid #176449; border-radius:7px; background:var(--surface); color:var(--primary); padding:7px 9px; cursor:pointer; font-size:var(--small); font-weight:800; }.refresh-readiness:hover { background:var(--primary); color:var(--on-primary); }.readiness-note { color:var(--muted); font-size:var(--small); line-height:1.4; margin-top:10px; }
       .calendar-controls { display:flex; flex-wrap:wrap; gap:8px; align-items:end; }
-      .calendar-controls label { display:grid; gap:4px; color:#52695c; font-size:.78rem; font-weight:700; }
-      .calendar-controls select { min-width:156px; border:1px solid #b7cbbd; border-radius:8px; background:#fff; color:#183b30; padding:8px 10px; font:inherit; }
-      .add-course { margin-top:12px; border:1px solid #b7cbbd; border-radius:8px; background:#fff; color:#183b30; padding:8px 10px; cursor:pointer; font-weight:750; transition:background .15s, border-color .15s, color .15s; }
+      .calendar-controls label { display:grid; gap:4px; color:var(--muted); font-size:var(--small); font-weight:700; }
+      .calendar-controls select { min-width:156px; border:1px solid var(--line); border-radius:8px; background:var(--surface); color:var(--ink); padding:8px 10px; font:inherit; }
+      .add-course { margin-top:12px; border:1px solid var(--line); border-radius:8px; background:var(--surface); color:var(--ink); padding:8px 10px; cursor:pointer; font-weight:750; transition:background .15s, border-color .15s, color .15s; }
       .add-course:hover { background:#18794e; border-color:#18794e; color:#fff; }
-      .add-dialog { width:min(540px,calc(100% - 28px)); border:1px solid #cbdccf; border-radius:14px; color:#183b30; box-shadow:0 18px 55px #183b3044; padding:22px; }
+      .add-dialog { width:min(540px,calc(100% - 28px)); border:1px solid var(--line); border-radius:14px; color:var(--ink); box-shadow:0 18px 55px #183b3044; padding:22px; }
       .add-dialog::backdrop { background:#183b3088; }
-      .add-dialog h2 { margin:0 0 6px; }.add-dialog p { color:#61766b; margin:0 0 16px; }.add-dialog form { display:grid; gap:13px; }
-      .add-dialog label { display:grid; gap:5px; color:#52695c; font-size:.82rem; font-weight:750; }.add-dialog label[hidden] { display:none; }.add-dialog select { border:1px solid #b7cbbd; border-radius:8px; background:#fff; color:#183b30; padding:9px 10px; font:inherit; }
-      .dialog-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:4px; }.dialog-actions button { border:1px solid #b7cbbd; border-radius:8px; background:#fff; color:#183b30; padding:9px 12px; cursor:pointer; font-weight:750; }.dialog-actions .confirm-add { background:#176449; border-color:#176449; color:#fff; }.dialog-actions .confirm-add:hover { background:#104b37; }
-      .conflict-dialog { width:min(650px,calc(100% - 28px)); border:1px solid #e8b4a7; border-radius:14px; color:#183b30; box-shadow:0 18px 55px #183b3044; padding:22px; }.conflict-dialog::backdrop { background:#183b3088; }.conflict-dialog h2 { margin:0 0 7px; }.conflict-dialog p { color:#61766b; margin:0 0 14px; }.conflict-choice { display:grid; gap:6px; border-top:1px solid #e4ece2; padding:12px 0 0; margin-top:10px; color:#52695c; font-size:.83rem; font-weight:750; }.conflict-choice select { border:1px solid #b7cbbd; border-radius:8px; background:#fff; color:#183b30; padding:9px 10px; font:inherit; }.solve-later { color:#a63b10 !important; }.confirm-conflict { background:#176449 !important; border-color:#176449 !important; color:#fff !important; }.event { position:relative; width:calc((100% - 8px) / var(--overlap-count, 1)); justify-self:start; transform:translateX(calc(var(--overlap-index, 0) * 100%)); }.event.has-conflict { box-shadow:inset 0 0 0 2px #b42318,0 1px 2px #183b3044; }.conflict-badge { position:absolute; right:3px; top:2px; color:#fff; font-size:.72rem; line-height:1; text-shadow:0 1px 2px #183b30; }
-      .search-pagination { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-top:14px; color:#176449; }.search-pagination[hidden] { display:none; }.search-pagination button { min-width:32px; border:1px solid #94bfa1; border-radius:6px; background:#fff; color:#176449; padding:5px 8px; cursor:pointer; font-weight:800; }.search-pagination button:hover,.search-pagination button.active { background:#176449; border-color:#176449; color:#fff; }.search-pagination button:disabled { cursor:not-allowed; opacity:.42; }.search-pagination button:disabled:hover { background:#fff; border-color:#94bfa1; color:#176449; }.search-pagination span { color:#52695c; font-size:.8rem; margin-right:2px; }.course-description-toggle { align-self:flex-start; margin-top:1px; border:1px solid #176449; border-radius:6px; background:#176449; color:#fff; padding:4px 7px; cursor:pointer; font-size:.7rem; font-weight:750; }.course-description-toggle:hover { background:#104b37; border-color:#104b37; }.course-description { color:#52695c; font-size:.78rem; line-height:1.4; margin:7px 0 0; }.sections-collapse { border-top:1px solid #e4ece2; margin-top:10px; padding-top:8px; color:#52695c; font-size:.78rem; }.sections-collapse summary { color:#176449; cursor:pointer; font-weight:750; }.sections-collapse .result-section { margin-top:8px; }.result-card { display:flex; flex-direction:column; }.result-card > .add-course { align-self:flex-start; }
-      .result-card-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }.result-card-actions .add-course { margin-top:0; }.mark-course-taken { border:1px solid #b7cbbd; border-radius:8px; background:#fff; color:#183b30; padding:8px 10px; cursor:pointer; font-weight:750; transition:background .15s, border-color .15s, color .15s; }.mark-course-taken:hover { background:#d97706; border-color:#d97706; color:#fff; }.mark-course-taken.is-taken { background:#18794e; border-color:#18794e; color:#fff; font-size:1rem; line-height:1; padding:8px 12px; }.mark-course-taken.is-taken:hover { background:#12663f; border-color:#12663f; }
+      .add-dialog h2 { margin:0 0 6px; }.add-dialog p { color:var(--muted); margin:0 0 16px; }.add-dialog form { display:grid; gap:13px; }
+      .add-dialog label { display:grid; gap:5px; color:var(--muted); font-size:var(--small); font-weight:750; }.add-dialog label[hidden] { display:none; }.add-dialog select { border:1px solid var(--line); border-radius:8px; background:var(--surface); color:var(--ink); padding:9px 10px; font:inherit; }
+      .dialog-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:4px; }.dialog-actions button { border:1px solid var(--line); border-radius:8px; background:var(--surface); color:var(--ink); padding:9px 12px; cursor:pointer; font-weight:750; }.dialog-actions .confirm-add { background:var(--primary); border-color:#176449; color:var(--on-primary); }.dialog-actions .confirm-add:hover { background:var(--primary-hover); }
+      .conflict-dialog { width:min(650px,calc(100% - 28px)); border:1px solid #e8b4a7; border-radius:14px; color:var(--ink); box-shadow:0 18px 55px #183b3044; padding:22px; }.conflict-dialog::backdrop { background:#183b3088; }.conflict-dialog h2 { margin:0 0 7px; }.conflict-dialog p { color:var(--muted); margin:0 0 14px; }.conflict-choice { display:grid; gap:6px; border-top:1px solid var(--line); padding:12px 0 0; margin-top:10px; color:var(--muted); font-size:var(--small); font-weight:750; }.conflict-choice select { border:1px solid var(--line); border-radius:8px; background:var(--surface); color:var(--ink); padding:9px 10px; font:inherit; }.solve-later { color:var(--warning) !important; }.confirm-conflict { background:var(--primary) !important; border-color:#176449 !important; color:var(--on-primary) !important; }.event { position:relative; width:calc((100% - 8px) / var(--overlap-count, 1)); justify-self:start; transform:translateX(calc(var(--overlap-index, 0) * 100%)); }.event.has-conflict { box-shadow:inset 0 0 0 2px #b42318,0 1px 2px #183b3044; }.conflict-badge { position:absolute; right:3px; top:2px; color:#fff; font-size:var(--small); line-height:1; text-shadow:0 1px 2px #183b30; }
+      .search-pagination { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-top:14px; color:var(--primary); }.search-pagination[hidden] { display:none; }.search-pagination button { min-width:32px; border:1px solid var(--line); border-radius:6px; background:var(--surface); color:var(--primary); padding:5px 8px; cursor:pointer; font-weight:800; }.search-pagination button:hover,.search-pagination button.active { background:var(--primary); border-color:#176449; color:var(--on-primary); }.search-pagination button:disabled { cursor:not-allowed; opacity:.42; }.search-pagination button:disabled:hover { background:var(--surface); border-color:var(--line); color:var(--primary); }.search-pagination span { color:var(--muted); font-size:var(--small); margin-right:2px; }.course-description-toggle { align-self:flex-start; margin-top:1px; border:1px solid #176449; border-radius:6px; background:var(--primary); color:var(--on-primary); padding:4px 7px; cursor:pointer; font-size:var(--small); font-weight:750; }.course-description-toggle:hover { background:var(--primary-hover); border-color:#104b37; }.course-description { color:var(--muted); font-size:var(--small); line-height:1.4; margin:7px 0 0; }.sections-collapse { border-top:1px solid var(--line); margin-top:10px; padding-top:8px; color:var(--muted); font-size:var(--small); }.sections-collapse summary { color:var(--primary); cursor:pointer; font-weight:750; }.sections-collapse .result-section { margin-top:8px; }.result-card { display:flex; flex-direction:column; }.result-card > .add-course { align-self:flex-start; }
+      .result-card-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }.result-card-actions .add-course { margin-top:0; }.mark-course-taken { border:1px solid var(--line); border-radius:8px; background:var(--surface); color:var(--ink); padding:8px 10px; cursor:pointer; font-weight:750; transition:background .15s, border-color .15s, color .15s; }.mark-course-taken:hover { background:#d97706; border-color:#d97706; color:#fff; }.mark-course-taken.is-taken { background:#18794e; border-color:#18794e; color:#fff; font-size:1rem; line-height:1; padding:8px 12px; }.mark-course-taken.is-taken:hover { background:#12663f; border-color:#12663f; }
     </style>
   </head>
   <body>
@@ -58,14 +58,17 @@
         <nav class="site-nav" aria-label="Planner navigation">
           <a class="home-link" href="#home" data-view="home" aria-current="page">Home</a>
           <a class="home-link" href="#calendar" data-view="calendar">Calendar</a>
-          <a class="home-link" href="#ready" data-view="ready">UBC Ready</a>
-          <a class="home-link" href="#audit" data-view="audit">Degree Audit</a>
+          <a class="home-link" href="#ready" data-view="ready">Registration checks</a>
+          <a class="home-link" href="#audit" data-view="audit">Degree progress</a>
           <details class="save-restore-menu">
             <summary>Save and Restore</summary>
             <div class="planner-data-actions">
-              <button id="export-planner" class="export-planner" type="button">Export planner data</button>
-              <button id="import-planner" class="import-planner" type="button">Import planner data</button>
-              <button id="restore-planner-backup" class="restore-planner-backup" type="button">Restore saved backup</button>
+              <p id="planner-storage-explanation"></p>
+              <button id="export-planner" class="export-planner" type="button">Export planner data</button><small>Download a JSON copy of your planner.</small>
+              <button id="import-planner" class="import-planner" type="button">Import planner data</button><small>Review a JSON file before replacing your current planner.</small>
+              <button id="restore-planner-backup" class="restore-planner-backup" type="button">Restore saved backup</button><small>Load the previous saved version.</small>
+              <button id="theme-toggle" type="button" aria-pressed="false">Dark mode</button>
+              <button id="clear-planner" class="clear-planner" type="button">Clear all history and calendar</button>
               <input id="import-planner-file" type="file" accept="application/json,.json" hidden />
             </div>
           </details>
@@ -73,28 +76,21 @@
       </div>
     </header>
     <main id="top" class="shell">
-      <header class="hero">
-        <div>
-          <p class="eyebrow">UBC · local planning dashboard</p>
-          <h1 class="brand-lockup" aria-label="Course Campus">
-            <svg class="brand-mark" aria-hidden="true" viewBox="0 0 64 64"><use href="#course-campus-mark" /></svg>
-            <span class="brand-wordmark">Course <span>Campus</span></span>
-          </h1>
-          <p class="subhead">Search UBC courses, compare meeting options, and plan future terms using public reference data.</p>
-        </div>
-      </header>
-
-      <section class="notice">
-        <strong>Planning data, not registration data.</strong> Times and open/closed status come from the public 2026–27 Course Search reference dataset. Reconfirm all details in Workday when 2027–28 opens.
-      </section>
-
       <p id="planner-save-alert" class="notice" role="alert" hidden></p>
+      <div id="conflict-undo-notice" class="booking-feedback" hidden><span role="status">Courses removed from this plan.</span><button id="undo-conflict-removal" type="button">Undo removal</button></div>
       <section id="home-page" data-page="home" aria-labelledby="search-title">
+        <header class="hero">
+          <div>
+            <h1 class="brand-lockup">
+              <svg class="brand-mark" aria-hidden="true" viewBox="0 0 64 64"><use href="#course-campus-mark" /></svg>
+              <span>Plan your UBC timetable before Workday opens</span>
+            </h1>
+            <p class="subhead">Find courses, compare plans, check for conflicts, and track degree progress and transfer credits before you register in Workday. Free to use without an account.</p>
+          </div>
+        </header>
       <section class="search-panel" aria-labelledby="search-title">
         <div>
-          <p class="eyebrow">Course finder</p>
-          <h2 id="search-title">Find a course that fits</h2>
-          <p>Describe a course or constraint—for example: “Term 2 philosophy, no online” or “Canadian politics in Term 1.”</p>
+          <h2 id="search-title">Course finder</h2>
         </div>
         <form id="course-search" class="search-form">
           <button id="advanced-toggle" class="advanced-toggle" type="button" aria-expanded="false" aria-controls="advanced-options">Advanced search</button>
@@ -117,57 +113,39 @@
           <div class="course-query-field">
             <label class="sr-only" for="search-query">Course request</label>
             <input id="search-query" name="query" placeholder="e.g. ECON 101, 101 (all subjects), or Term 2 philosophy" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="course-suggestions" required />
+            <button id="clear-course-query" type="button" hidden>Clear</button>
             <ul id="course-suggestions" class="course-suggestions" role="listbox" aria-label="Matching courses" hidden></ul>
           </div>
+          <p id="search-filter-status" class="inline-feedback" aria-live="polite"></p>
           <button type="submit">Search courses</button>
           <button id="view-all-courses" class="view-all-courses" type="button">View all courses</button>
         </form>
-        <p id="search-summary" class="search-summary">Search the public catalog across both campuses. Open Advanced Search to filter by program, year, campus, delivery mode, or term.</p>
+        <div id="search-activity" class="search-activity" role="status" hidden><span class="search-spinner" aria-hidden="true"></span><span id="search-activity-label"></span></div>
+        <p id="search-summary" class="search-summary" aria-live="polite"></p>
+        <div id="search-feedback" class="inline-feedback"></div>
+        <div id="booking-feedback" class="booking-feedback" hidden><span id="booking-message" role="status"></span><button id="view-booked-course" type="button">View in calendar</button></div>
         <nav id="search-pagination" class="search-pagination" aria-label="Course result pages" hidden></nav>
         <div id="search-results" class="search-results" aria-live="polite"></div>
-      </section>
-      <a class="calendar-shortcut" href="#calendar" data-view="calendar">View your class calendar!</a>
-      <section class="detail-card counselling-card" aria-labelledby="counselling-title">
-        <h2 id="counselling-title">Student counselling contacts</h2>
-        <div class="counselling-contacts">
-          <div>
-            <h3>UBC Vancouver</h3>
-            <address>
-              Student Health and Wellbeing<br />
-              MacIsaac Health Building, Level 3<br />
-              5955 University Boulevard, Vancouver, BC<br />
-              <a href="tel:+16048223811">604-822-3811</a><br />
-              <a href="mailto:student.support@ubc.ca">student.support@ubc.ca</a>
-            </address>
-            <a href="https://students.ubc.ca/health/mental-health-care-ubc/">Vancouver hours and booking</a>
-          </div>
-          <div>
-            <h3>UBC Okanagan</h3>
-            <address>
-              Student Wellness<br />
-              University Centre, Room 337<br />
-              3272 University Way, Kelowna, BC<br />
-              <a href="tel:+12508079270">250-807-9270</a><br />
-              <a href="mailto:healthwellness.okanagan@ubc.ca">healthwellness.okanagan@ubc.ca</a>
-            </address>
-            <a href="https://students.ok.ubc.ca/health-wellness/counselling-mental-health/">Okanagan hours and booking</a>
-          </div>
-        </div>
       </section>
       </section>
 
       <dialog id="add-course-dialog" class="add-dialog" aria-labelledby="add-course-title" aria-describedby="add-course-requirements">
-        <form id="add-course-form">
+        <form id="add-course-form" novalidate>
+          <div class="add-course-fields">
           <div><h2 id="add-course-title">Add class to calendar</h2><p id="add-course-description">Choose an offering, time, and planning period.</p></div>
           <p id="add-course-requirements" class="add-course-requirements" role="status" aria-atomic="true"></p>
-          <label for="add-course-version">Course offering<select id="add-course-version" data-requirement="course offering" required></select></label>
+          <label for="add-course-version" id="add-course-offering">Course offering<select id="add-course-version" data-requirement="course offering" required></select></label>
           <div id="add-course-components"></div>
+          <details id="add-course-destination" class="booking-destination">
+            <summary id="add-course-destination-summary">Schedule destination</summary>
           <label for="add-course-year">Planning year<select id="add-course-year" data-requirement="planning year" required></select></label>
           <label for="add-course-term">Add to term
             <select id="add-course-term" data-requirement="planning term" required><option value="s1">Summer Term 1 · May–June</option><option value="s2">Summer Term 2 · July–August</option><option value="t1">Winter Term 1 · September–December</option><option value="t2">Winter Term 2 · January–April</option></select>
           </label>
           <label for="add-course-plan">Add to plan<select id="add-course-plan" data-requirement="schedule plan" required></select></label>
-          <p id="add-course-availability-note">Section availability and times are reference data. Confirm future offerings in Workday before registering.</p>
+          </details>
+          <p id="add-course-availability-note"></p>
+          </div>
           <div class="dialog-actions"><button type="button" id="cancel-add-course">Cancel</button><button class="confirm-add" type="submit">Add to calendar</button></div>
         </form>
       </dialog>
@@ -176,7 +154,7 @@
         <form id="change-meeting-form">
           <h2 id="change-meeting-title">Change meeting time</h2>
           <p id="change-meeting-description"></p>
-          <label for="change-meeting-day">Meeting day<select id="change-meeting-day"><option>Mon</option><option>Tue</option><option>Wed</option><option>Thu</option><option>Fri</option></select></label>
+          <label for="change-meeting-day">Meeting day<select id="change-meeting-day"><option value="any">Any day</option><option>Mon</option><option>Tue</option><option>Wed</option><option>Thu</option><option>Fri</option></select></label>
           <p>Choose a published section. Multi-day sections update all their meeting days. Required components stay in the same plan and term.</p>
           <div id="change-meeting-options"></div>
           <p id="change-meeting-status" role="status"></p>
@@ -186,8 +164,9 @@
 
       <dialog id="conflict-dialog" class="conflict-dialog" aria-labelledby="conflict-dialog-title">
         <div><h2 id="conflict-dialog-title">Scheduling conflict detected</h2><p id="conflict-dialog-description"></p></div>
+        <ul id="conflict-meetings"></ul>
         <div id="conflict-choices" hidden></div>
-        <div class="dialog-actions"><button id="solve-later" class="solve-later" type="button">Solve it later</button><button id="solve-now" type="button">Solve the problem now</button><button id="apply-conflict-resolution" class="confirm-conflict" type="button" hidden>Keep selected courses</button></div>
+        <div class="dialog-actions"><button id="solve-later" class="solve-later" type="button">Solve it later</button><button id="solve-now" type="button">Solve the problem now</button><button id="apply-conflict-resolution" class="confirm-conflict" type="button" hidden disabled>Remove selected courses</button></div>
       </dialog>
 
       <dialog id="clear-planner-dialog" class="clear-planner-dialog" aria-labelledby="clear-planner-title">
@@ -207,7 +186,7 @@
         <section class="calendar-panel" aria-labelledby="calendar-title">
           <div class="panel-title">
             <div>
-              <p class="eyebrow" id="term-label">Winter Term 1 · September–December</p>
+              <p class="term-caption" id="term-label">Winter Term 1 · September–December</p>
               <h2 id="calendar-title">Weekly calendar</h2>
             </div>
             <div class="calendar-controls" aria-label="Calendar planning period">
@@ -231,6 +210,10 @@
             <button id="remove-schedule-plan" type="button">Remove plan</button>
           </div>
           <p class="hint">Drag a class into a green outlined slot to change its published meeting time, or select an event for details.</p>
+          <div class="calendar-view-control">
+            <label>Calendar view <select id="calendar-view"><option value="auto">Automatic</option><option value="week">Weekly grid</option><option value="agenda">Day agenda</option></select></label>
+          </div>
+          <div id="calendar-agenda" class="calendar-agenda" aria-label="Calendar by day" hidden></div>
           <div class="calendar-scroll">
             <div id="calendar" class="calendar" role="grid" aria-label="Weekly course calendar" aria-live="polite"></div>
           </div>
@@ -240,7 +223,6 @@
 
         <aside class="sidebar">
           <section class="detail-card" aria-live="polite">
-            <p class="eyebrow">Selected component</p>
             <div id="details">
               <h2>Choose a class</h2>
               <p>Select a calendar block to see its lecture or discussion details.</p>
@@ -248,13 +230,11 @@
           </section>
 
           <section class="detail-card" aria-labelledby="scenario-comparison-title">
-            <p class="eyebrow">Selected term</p>
             <div class="scenario-heading"><h2 id="scenario-comparison-title">Schedule scenarios</h2><button id="add-schedule-scenario" class="add-scenario" type="button" aria-label="Add a new schedule scenario" title="Add a new schedule scenario">+</button></div>
             <div id="schedule-comparison" aria-live="polite"></div>
           </section>
 
           <section class="detail-card" aria-labelledby="planned-courses-title">
-            <p class="eyebrow">Academic record</p>
             <h2 id="planned-courses-title">Classes in calendar</h2>
             <div id="planned-courses" class="planned-course-list" aria-live="polite"></div>
           </section>
@@ -264,49 +244,23 @@
             <p class="eyebrow">Academic record</p>
             <h2 id="completed-courses-title">Previously taken classes</h2>
             <div id="completed-courses" class="completed-course-list" aria-live="polite"></div>
-            <button id="clear-planner" class="clear-planner" type="button">Clear all history and calendar</button>
           </section>
 
 
 
         </aside>
       </section>
-      <section id="ready-page" data-page="ready" class="tool-page" aria-label="UBC Ready tools" hidden>
+      <section id="ready-page" data-page="ready" class="tool-page ready-page" aria-label="Registration checks" hidden>
           <section class="detail-card" aria-labelledby="registration-readiness-title">
-            <p class="eyebrow">Before registration</p>
-            <h2 id="registration-readiness-title">Registration readiness</h2>
+            <h2 id="registration-readiness-title">Registration checks</h2>
             <div id="registration-readiness" aria-live="polite"></div>
             <button id="refresh-registration-readiness" class="refresh-readiness" type="button">Refresh published checks</button>
           </section>
-          <section class="detail-card" aria-labelledby="transfer-credits-title">
-            <p class="eyebrow">Academic record</p>
-            <h2 id="transfer-credits-title">Transfer credits</h2>
-            <div id="transfer-credits" class="transfer-credit-list" aria-live="polite"></div>
-            <form id="transfer-credit-form" class="transfer-credit-form">
-              <label>Credit source<select name="source" required><option value="" selected disabled>Choose source</option><option>AP</option><option>IB</option><option>A-level</option><option>Post-secondary</option><option>Other</option></select></label>
-              <label>Credit campus<select name="campus" required><option value="" selected disabled>Choose campus</option><option value="vancouver">Vancouver</option><option value="okanagan">Okanagan</option></select></label>
-              <label>Original course or exam<input name="originalCourse" list="transfer-exam-subjects" maxlength="120" required placeholder="e.g. Calculus BC or Biology HL" autocomplete="off" /></label>
-              <datalist id="transfer-exam-subjects"></datalist>
-              <label id="transfer-exam-score-label" hidden>Exam score<select name="examScore" id="transfer-exam-score"><option value="">Choose score</option></select></label>
-              <label id="transfer-other-score-label" hidden>Exam score or course grade (optional)<input name="otherScore" maxlength="30" placeholder="e.g. 85%, A, or 720/800" /></label>
-              <label id="transfer-ib-diploma-label" hidden>IB diploma<select name="ibDiploma"><option value="">Choose qualification</option><option value="yes">Completed IB diploma</option><option value="no">Individual IB courses / no diploma</option></select></label>
-              <p id="transfer-lookup-status" class="transfer-lookup-status" role="status">Choose a source and campus to look up published exam credit.</p>
-              <label class="transfer-manual-entry"><input name="manualEntry" type="checkbox" /> Enter an assessed award manually</label>
-              <label>UBC equivalent<input name="ubcEquivalent" maxlength="240" placeholder="Filled from the published rule" readonly /></label>
-              <label>Total credits<input name="credits" type="number" min="0.5" max="60" step="0.5" required readonly /></label>
-              <label>Application<select name="application"><option value="general">General credit</option><option value="program">Program credit</option><option value="elective">Elective credit</option></select></label>
-              <p id="transfer-application-recommendation" class="transfer-lookup-status" role="status">A credit application will be suggested after you enter an award.</p>
-              <label>Status<select name="status"><option value="unconfirmed">Unconfirmed</option><option value="confirmed">Confirmed UBC credit</option></select></label>
-              <label class="transfer-credit-notes">Notes (optional)<input name="notes" maxlength="500" placeholder="Assessment note or reference" /></label>
-              <button type="submit" disabled>Save transfer credit</button>
-            </form>
-          </section>
       </section>
-      <section id="audit-page" data-page="audit" class="tool-page audit-page" aria-label="Degree audit" hidden>
+      <section id="audit-page" data-page="audit" class="tool-page audit-page" aria-label="Degree progress" hidden>
           <section class="detail-card" aria-labelledby="degree-audit-title">
-            <p class="eyebrow">Degree progress</p>
-            <h2 id="degree-audit-title">Degree audit</h2>
-            <p class="audit-filter-help">Campus, faculty, program, year, and course scope stay in sync with the course finder. Starting term is saved separately for your degree planning.</p>
+            <h2 id="degree-audit-title">Degree progress</h2>
+            <p id="audit-filter-status" class="inline-feedback" aria-live="polite"></p>
             <form id="audit-profile-form" class="audit-filter-grid">
               <label for="audit-search-campus">Campus<select id="audit-search-campus" aria-label="Campus"><option value="" selected disabled>Choose campus</option><option value="vancouver">Vancouver campus</option><option value="okanagan">Okanagan campus</option></select></label>
               <label for="audit-search-program">Faculty or school<select id="audit-search-program" aria-label="Program" disabled><option value="" selected disabled>Choose campus first</option></select></label>
@@ -318,51 +272,59 @@
             </form>
             <div id="degree-audit" aria-live="polite"><p>Choose your campus, faculty, program, and year above, then run the degree audit.</p></div>
           </section>
+          <section class="detail-card" aria-labelledby="transfer-credits-title">
+            <h2 id="transfer-credits-title">Transfer credits</h2>
+            <p id="transfer-action-status" class="transfer-action-status" role="status"></p>
+            <div id="transfer-credits" class="transfer-credit-list" aria-live="polite"></div>
+            <form id="transfer-credit-form" class="transfer-credit-form">
+              <label>Credit source (required)<select name="source" required><option value="" selected disabled>Choose source</option><option>AP</option><option>IB</option><option>A-level</option><option>Post-secondary</option><option>Other</option></select></label>
+              <label>Credit campus (required)<select name="campus" required><option value="" selected disabled>Choose campus</option><option value="vancouver">Vancouver</option><option value="okanagan">Okanagan</option></select></label>
+              <label>Original course or exam (required)<input name="originalCourse" list="transfer-exam-subjects" maxlength="120" required placeholder="e.g. Calculus BC or Biology HL" autocomplete="off" /></label>
+              <datalist id="transfer-exam-subjects"></datalist>
+              <label id="transfer-exam-score-label" hidden>Exam score<select name="examScore" id="transfer-exam-score"><option value="">Choose score</option></select></label>
+              <label id="transfer-other-score-label" hidden>Exam score or course grade (optional)<input name="otherScore" maxlength="30" placeholder="e.g. 85%, A, or 720/800" /></label>
+              <label id="transfer-ib-diploma-label" hidden>IB diploma<select name="ibDiploma"><option value="">Choose qualification</option><option value="yes">Completed IB diploma</option><option value="no">Individual IB courses / no diploma</option></select></label>
+              <p id="transfer-lookup-status" class="transfer-lookup-status" role="status">Choose a source and campus to look up published exam credit.</p>
+              <label class="transfer-manual-entry"><input name="manualEntry" type="checkbox" /> Enter an assessed award manually</label>
+              <label>UBC equivalent<input name="ubcEquivalent" maxlength="240" placeholder="Filled from the published rule" readonly /></label>
+              <label>Total credits (required)<input name="credits" type="number" min="0.5" max="60" step="0.5" required readonly /></label>
+              <label>Application<select name="application"><option value="general">General credit</option><option value="program">Program credit</option><option value="elective">Elective credit</option></select></label>
+              <p id="transfer-application-recommendation" class="transfer-lookup-status" role="status">A credit application will be suggested after you enter an award.</p>
+              <label>Status<select name="status"><option value="unconfirmed">Unconfirmed</option><option value="confirmed">Confirmed UBC credit</option></select></label>
+              <label class="transfer-credit-notes">Notes (optional)<input name="notes" maxlength="500" placeholder="Assessment note or reference" /></label>
+              <div class="transfer-credit-actions"><button type="submit" disabled>Save transfer credit</button><button id="cancel-transfer-edit" type="button" hidden>Cancel edit</button></div>
+            </form>
+            <details class="transfer-bulk">
+              <summary>Add several assessed awards</summary>
+              <form id="transfer-bulk-form" class="transfer-credit-form">
+                <label>Campus (required)<select name="campus" required><option value="">Choose campus</option><option value="vancouver">Vancouver</option><option value="okanagan">Okanagan</option></select></label>
+                <label>Source (required)<select name="source" required><option value="">Choose source</option><option>AP</option><option>IB</option><option>A-level</option><option>Post-secondary</option><option>Other</option></select></label>
+                <label class="transfer-credit-notes">Awards (required)<textarea name="awards" required rows="4" maxlength="10000" aria-describedby="transfer-bulk-help"></textarea></label>
+                <p id="transfer-bulk-help" class="transfer-lookup-status">Paste one row per award with tab-separated columns for the original course or exam, credits, and optional UBC equivalent. Awards start as unconfirmed general credits.</p>
+                <p id="transfer-bulk-status" class="transfer-action-status" role="status"></p>
+                <button type="submit">Save awards</button>
+              </form>
+            </details>
+          </section>
       </section>
-          <footer class="source-card sources-footer" aria-label="Data sources">
-            <p class="eyebrow">Data sources</p>
-            <div class="source-item">
-              <a href="https://you.ubc.ca/applying-ubc/applied/first-year-credit/" target="_blank" rel="noreferrer">Vancouver AP, IB and A-level credit <span>↗</span></a>
-              <p>Published exam scores, course equivalents, and credit amounts.</p>
-            </div>
-            <div class="source-item">
-              <a href="https://you.ubc.ca/applying-ubc/applied/first-year-credit-ok/" target="_blank" rel="noreferrer">Okanagan AP, IB and A-level credit <span>↗</span></a>
-              <p>Campus-specific exam credit and conditions.</p>
-            </div>
-            <div class="source-item">
-            <a href="https://courses.students.ubc.ca/course-search" target="_blank" rel="noreferrer">UBC Course Search <span>↗</span></a>
-            <p>Public reference source for the listed section times, delivery mode, and snapshot status.</p>
-            </div>
-            <div class="source-item">
-            <a href="https://wd10.myworkday.com/ubc/d/inst/13102!CK5mGhIKBggDEMenAhIICgYI1A0Q6AI~*3dPGcpewsCo~/cacheable-task/23819$44.htmld#backheader=true" target="_blank" rel="noreferrer">UBC Workday <span>↗</span></a>
-            <p>Authenticated source for the official registration record. This local site does not store CWL credentials.</p>
-            </div>
-            <div class="source-item">
-            <a href="https://vancouver.calendar.ubc.ca/academic-programs" target="_blank" rel="noreferrer">UBC Academic Calendar <span>↗</span></a>
-            <p>Official source for Arts and Science program listings and published degree requirements.</p>
-            </div>
-            <div class="source-item">
-            <a href="https://students.ubc.ca/enrolment/registration/transfer-credits/" target="_blank" rel="noreferrer">UBC Transfer Credits <span>↗</span></a>
-            <p>Official guidance for AP, IB, A-level, and post-secondary transfer credits. Confirm how a credit applies in Workday or with advising.</p>
-            </div>
-            <div class="source-item">
-            <a href="https://students.ubc.ca/enrolment/courses/course-modes-delivery/" target="_blank" rel="noreferrer">UBC Course Modes of Delivery <span>↗</span></a>
-            <p>Workday is the authority for each component’s delivery mode and notes; these may change before registration.</p>
-            </div>
-            <div class="source-item">
-            <a href="https://students.ubc.ca/enrolment/registration/register-courses/" target="_blank" rel="noreferrer">UBC Registration Guidance <span>↗</span></a>
-            <p>UBC recommends preparing multiple saved schedules and resolving schedule issues before registration.</p>
-            </div>
-            <div class="source-item">
-            <a href="https://www.ubc.ca/our-campuses/vancouver/directories/faculties-schools.html" target="_blank" rel="noreferrer">UBC Vancouver Faculties &amp; Schools <span>↗</span></a>
-            <p>Official Vancouver campus directory for cross-referencing faculties and schools.</p>
-            </div>
-            <div class="source-item">
-            <a href="https://ok.ubc.ca/academics/faculties-and-schools/" target="_blank" rel="noreferrer">UBC Okanagan Faculties &amp; Schools <span>↗</span></a>
-            <p>Official Okanagan campus directory for cross-referencing faculties and schools.</p>
-            </div>
-          </footer>
+      <footer class="sources-footer">
+        <p class="notice">Planning data, not registration data. Built by UBC student Rob Abra-Dunbar and contributors. Course Campus is independent of UBC.</p>
+        <details><summary>Data sources and student support</summary><ul>
+          <li><a href="https://you.ubc.ca/applying-ubc/applied/first-year-credit/" target="_blank" rel="noreferrer">Vancouver AP, IB and A-level credit</a></li>
+          <li><a href="https://you.ubc.ca/applying-ubc/applied/first-year-credit-ok/" target="_blank" rel="noreferrer">Okanagan AP, IB and A-level credit</a></li>
+          <li><a href="https://courses.students.ubc.ca/course-search" target="_blank" rel="noreferrer">UBC Course Search</a></li>
+          <li><a href="https://wd10.myworkday.com/ubc/d/inst/13102!CK5mGhIKBggDEMenAhIICgYI1A0Q6AI~*3dPGcpewsCo~/cacheable-task/23819$44.htmld#backheader=true" target="_blank" rel="noreferrer">UBC Workday</a></li>
+          <li><a href="https://vancouver.calendar.ubc.ca/academic-programs" target="_blank" rel="noreferrer">UBC Academic Calendar</a></li>
+          <li><a href="https://students.ubc.ca/enrolment/registration/transfer-credits/" target="_blank" rel="noreferrer">UBC Transfer Credits</a></li>
+          <li><a href="https://students.ubc.ca/enrolment/courses/course-modes-delivery/" target="_blank" rel="noreferrer">UBC Course Modes of Delivery</a></li>
+          <li><a href="https://students.ubc.ca/enrolment/registration/register-courses/" target="_blank" rel="noreferrer">UBC Registration Guidance</a></li>
+          <li><a href="https://www.ubc.ca/our-campuses/vancouver/directories/faculties-schools.html" target="_blank" rel="noreferrer">UBC Vancouver Faculties &amp; Schools</a></li>
+          <li><a href="https://ok.ubc.ca/academics/faculties-and-schools/" target="_blank" rel="noreferrer">UBC Okanagan Faculties &amp; Schools</a></li>
+          <li><a href="https://students.ubc.ca/health/mental-health-care-ubc/">Vancouver counselling</a></li>
+          <li><a href="https://students.ok.ubc.ca/health-wellness/counselling-mental-health/">Okanagan counselling</a></li>
+        </ul></details>
+      </footer>
     </main>
-    <script src="app.js?v=term-search-1"></script>
+    <script src="app.js?v=planner-feedback-1"></script>
   </body>
 </html>
